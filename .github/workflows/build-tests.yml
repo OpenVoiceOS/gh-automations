@@ -106,6 +106,14 @@ on:
           Build espeak-ng from source at this tag (for example 1.52.0) before
           the tests and put it on PATH with ESPEAK_DATA_PATH set. The build is
           cached per version and runner. Empty skips it.
+      extra_test_command:
+        type: string
+        default: ""
+        description: >
+          Command run after the test step, in the repository root, once per
+          Python version: a benchmark, a smoke script, a second pytest run.
+          A non-zero exit fails the job and the version reports tests_failed.
+          Empty skips it.
       pr_comment:
         type: boolean
         default: true
@@ -350,6 +358,12 @@ jobs:
           pytest ${{ inputs.test_path }} -v ${{ inputs.pytest_args }} | tee pytest.log
           test "${PIPESTATUS[0]}" -eq 0
 
+      - name: Run extra test command
+        id: extra_tests
+        if: ${{ inputs.extra_test_command != '' }}
+        run: |
+          ${{ inputs.extra_test_command }}
+
       - name: Save result
         if: always()
         run: |
@@ -364,6 +378,8 @@ jobs:
           elif [ "${{ steps.install.outcome }}" != "success" ]; then
             STATUS="install_failed"
           elif [ "${{ inputs.test_path }}" != "" ] && [ "${{ steps.tests.outcome }}" != "success" ]; then
+            STATUS="tests_failed"
+          elif [ "${{ steps.extra_tests.outcome }}" = "failure" ]; then
             STATUS="tests_failed"
           fi
           echo "$STATUS" > build-results/${{ matrix.python-version }}.txt
