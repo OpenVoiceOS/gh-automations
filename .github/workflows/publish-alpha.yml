@@ -251,6 +251,9 @@ jobs:
           futureRelease: ${{needs.bump_version.outputs.version}}
           maxIssues: ${{ inputs.changelog_max_issues }}
           sinceTag: ${{ steps.latest_release.outputs.release }}
+          # Named so the generator does not look up the default branch, which
+          # fails in generator 1.16.2 when the repository lookup returns nothing.
+          releaseBranch: ${{ inputs.branch }}
       - name: Push Changelog
         id: push_changelog
         working-directory: action/package
