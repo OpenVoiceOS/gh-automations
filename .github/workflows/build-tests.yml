@@ -379,7 +379,7 @@ jobs:
             STATUS="install_failed"
           elif [ "${{ inputs.test_path }}" != "" ] && [ "${{ steps.tests.outcome }}" != "success" ]; then
             STATUS="tests_failed"
-          elif [ "${{ inputs.extra_test_command }}" != "" ] && [ "${{ steps.extra_tests.outcome }}" != "success" ]; then
+          elif [ "${{ steps.extra_tests.outcome }}" = "failure" ]; then
             STATUS="tests_failed"
           fi
           echo "$STATUS" > build-results/${{ matrix.python-version }}.txt

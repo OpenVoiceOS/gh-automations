@@ -29,3 +29,4 @@ def test_failure_marks_the_version_tests_failed():
     steps = _load()["jobs"]["build_tests"]["steps"]
     save = next(s for s in steps if s.get("name") == "Save result")
     assert "steps.extra_tests.outcome" in save["run"]
+    assert "inputs.extra_test_command" not in save["run"]
