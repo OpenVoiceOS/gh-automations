@@ -30,8 +30,14 @@ def test_each_rule_fires(tmp_path):
     findings, files = check(tmp_path, "O/r")
     assert files == 2
     assert sorted((r, w) for r, w, _ in findings) == [
-        ("DS-11", "TODO.md"), ("DS-12", "README.md"), ("DS-6", "README.md"), ("DS-6a", "README.md"),
+        ("DS-11", "TODO.md"), ("DS-12", "README.md"), ("DS-6a", "README.md"),
         ("DS-8", "docs/a.md"), ("DS-9", "README.md"), ("DS-9", "docs/a.md")]
+
+
+def test_long_readme_has_no_length_finding(tmp_path):
+    write(tmp_path, {"README.md": f"# r\n\n{HINT}\n" + "line\n" * 150})
+    findings, _ = check(tmp_path)
+    assert findings == []
 
 
 def test_exit_code(tmp_path):

@@ -4,7 +4,6 @@
     check_docs_standard.py [--root DIR] [--hf-space OWNER/NAME] [--json FILE]
 
 Rule IDs are those of the docs standard:
-  DS-6   README of at most README_MAX lines
   DS-6a  README links its Hugging Face Space (only with --hf-space)
   DS-8   each docs page except the index (index.md, or the README.md GitHub shows for its folder) ends with `---` and a footer that links the index
   DS-9   README and each docs page have an agent-hint comment right after the H1,
@@ -20,7 +19,6 @@ import re
 import sys
 from pathlib import Path
 
-README_MAX = 80
 HINT_KEYS = ("covers", "source", "generated", "verify", "see")
 NOISE = ("AUDIT.md", "HANDOFF.md", "FINDINGS.md", "NOTES.md", "STATUS.md", "TODO.md", "PLAN.md",
          "CLAUDE.md", "llms.txt")
@@ -76,9 +74,6 @@ def check(root, hf_space=None):
     pages = sorted((root / "docs").rglob("*.md")) if (root / "docs").is_dir() else []
     text = read(root, readme, findings) if readme.is_file() else None
     if text is not None:
-        n = len(text.splitlines())
-        if n > README_MAX:
-            findings.append(("DS-6", "README.md", f"{n} lines, more than {README_MAX}"))
         if hf_space and f"huggingface.co/spaces/{hf_space}".lower() not in text.lower():
             findings.append(("DS-6a", "README.md", f"no link to https://huggingface.co/spaces/{hf_space}"))
         findings += hint_findings("README.md", text)
