@@ -48,9 +48,8 @@ on:
         default: false
         description: >
           Check README.md and docs/ against the OVOS docs standard with
-          scripts/check_docs_standard.py: README length, agent hints, page
-          footers, agent scratch files and relative links. Informational
-          unless fail_on_standard is true.
+          scripts/check_docs_standard.py: agent hints, page footers, agent
+          scratch files and relative links. Informational unless fail_on_standard is true.
       hf_space:
         type: string
         default: ""
