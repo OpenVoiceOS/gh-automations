@@ -36,7 +36,7 @@ on:
         description: "Package name (for OPM verification). If empty, attempt to read from setup.py/pyproject.toml."
       python_versions:
         type: string
-        default: '["3.10", "3.11", "3.12", "3.13", "3.14"]'
+        default: '["3.11", "3.12", "3.13", "3.14"]'
         description: "JSON array of Python versions to check"
       version_file:
         type: string

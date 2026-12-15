@@ -136,7 +136,7 @@ jobs:
     uses: OpenVoiceOS/gh-automations/.github/workflows/build-tests.yml@dev
     secrets: inherit
     with:
-      python_versions: '["3.10", "3.11", "3.12"]'
+      python_versions: '["3.11", "3.12"]'
       test_path: 'test/'            # optional: run pytest after install
       package_name: 'my-package'    # needed for channel compatibility check
       version_file: 'my_package/version.py'  # needed for channel compatibility check
