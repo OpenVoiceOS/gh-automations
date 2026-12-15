@@ -177,7 +177,7 @@ Runs build, install, and optionally tests across a configurable matrix of Python
 | Input | Type | Default | Description |
 |-------|------|---------|-------------|
 | `runner` | string | `ubuntu-latest` | Runner label |
-| `python_versions` | string | `'["3.10", "3.11", "3.12", "3.13", "3.14"]'` | JSON array of Python versions to test against |
+| `python_versions` | string | `'["3.11", "3.12", "3.13", "3.14"]'` | JSON array of Python versions to test against |
 | `system_deps` | string | `""` | Extra apt packages to install before building (space-separated). Base packages `python3-dev libssl-dev` are always installed. |
 | `install_extras` | string | `""` | pip extras appended when installing the built wheel, e.g. `test` or `dev,test` |
 | `test_path` | string | `""` | Path passed to pytest after install. Leave empty to skip test execution (build/install verification only). |
@@ -217,7 +217,7 @@ jobs:
     uses: OpenVoiceOS/gh-automations/.github/workflows/build-tests.yml@dev
     secrets: inherit
     with:
-      python_versions: '["3.10", "3.11", "3.12"]'
+      python_versions: '["3.11", "3.12"]'
       install_extras: 'test'
       test_path: 'test/'
       package_name: 'my-package'
@@ -362,11 +362,11 @@ Plugin Info:
 - Name: ovos-tts-plugin-example
 - Version: 1.2.3a4
 - Description: Example TTS plugin for OVOS
-- Requires Python: >=3.10
+- Requires Python: >=3.11
 OPM Detection:
 | Type | Wheel OPM | Editable OPM | Requires Python |
 |------|-----------|--------------|-----------------|
-| tts  | ✅        | ✅           | ✅ >=3.10       |
+| tts  | ✅        | ✅           | ✅ >=3.11       |
 ```
 
 **Entry Point Validation**: one row per named entry point (supports packages that register multiple entry points per type, e.g. a multi-voice TTS):
@@ -1226,7 +1226,7 @@ Runs an install matrix across Python versions and install modes (regular + edita
 |-------|------|---------|-------------|
 | `runner` | string | `ubuntu-latest` | Runner label |
 | `package_name` | string | `""` | Package name for the channel compatibility check |
-| `python_versions` | string | `'["3.10", "3.11", "3.12", "3.13", "3.14"]'` | JSON array of Python versions |
+| `python_versions` | string | `'["3.11", "3.12", "3.13", "3.14"]'` | JSON array of Python versions |
 | `version_file` | string | `""` | Path to `version.py` for the channel compatibility check |
 | `install_modes` | string | `'["regular", "editable"]'` | JSON array of install modes |
 | `install_extras` | string | `""` | pip extras to install |

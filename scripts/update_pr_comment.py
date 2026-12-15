@@ -543,7 +543,7 @@ FLAVOR_TEXTS = {
         "No version left behind in this compatibility marathon! 🏃",
         "Checking if the code is bilingual in Python 3.x... 🐍",
         "Testing the code's agility across different interpreters. 🤸",
-        "Compatibility marathon: Python 3.8 to 3.12! 🏁",
+        "Compatibility marathon: Python 3.11 to 3.14! 🏁",
         "Ensuring your code doesn't get lost in translation. 🗣️",
         "A grand tour of the Python ecosystem. 🗺️",
         "Testing the code's resilience in the Python wild. 🦁",
