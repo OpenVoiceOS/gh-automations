@@ -780,17 +780,23 @@ OVOS packages are Apache 2.0. To preserve this as a universal donor license:
 
 ### Inputs
 
+<!-- inputs:license-check.yml -->
 | Input | Type | Default | Description |
-|-------|------|---------|-------------|
+|---|---|---|---|
+| `gh_automations_ref` | string | `dev` | Branch or sha of OpenVoiceOS/gh-automations to take the helper scripts from. A caller testing a gh-automations branch passes that branch here so the scripts match the workflow it calls. |
+| `uv_prerelease` | string | `allow` | uv prerelease resolution mode (allow \| if-necessary \| explicit \| disallow). Defaults to "allow": the OVOS ecosystem ships pre-1.0 alphas and relies on prerelease floor-pins resolving the way pip did. |
 | `runner` | string | `ubuntu-latest` | Runner label |
 | `python_version` | string | `3.14` | Python version |
-| `install_extras` | string | `""` | pip extras to install alongside the package, e.g. `[extras,linux]` |
-| `system_deps` | string | `""` | Extra `apt-get` packages beyond the base `python3-dev libssl-dev` |
-| `exclude_packages` | string | `""` | PCRE regex of package names to exclude from the check |
-| `exclude_licenses` | string | `^Mozilla Public License.*` | PCRE regex of license identifiers to exclude. Default allows MPL. |
-| `fail_licenses` | string | `StrongCopyleft,NetworkCopyleft,WeakCopyleft,Other,Error` | Comma-separated license categories that cause failure. See policy table above. |
-| `warn_only` | boolean | `false` | When true, report violations in the PR comment but do NOT fail the job. Useful for repos in transition. |
-| `pr_comment` | boolean | `true` | Post a `⚖️ License Check` section to the shared OVOS PR Checks comment. Only fires on `pull_request` events. |
+| `install_extras` | string | `""` | Extra dependencies to install. Accepts a bare extras name ('dev'), a bracketed list ('[dev,linux]'), a full target ('.[dev]'), or raw pip arguments ('-r requirements/test.txt'). |
+| `system_deps` | string | `""` | Extra apt packages beyond python3-dev and libssl-dev |
+| `exclude_packages` | string | `""` | PCRE regex of repo-specific package names to exclude, unioned with the central whitelist (docs/license-whitelist.md) and the package under test (auto-derived from pyproject.toml/setup.py). Leave empty to use the central whitelist plus self-exclusion only. Example: '^my-internal-pkg$'. |
+| `exclude_licenses` | string | `^Mozilla Public License.*` | PCRE regex of license identifiers to exclude. Default allows MPL (file-level copyleft, safe as library). |
+| `fail_licenses` | string | `StrongCopyleft,NetworkCopyleft,WeakCopyleft,Other,Error` | Comma-separated license categories that cause the check to fail. Valid values: StrongCopyleft, NetworkCopyleft, WeakCopyleft, Copyleft (all three), Permissive, Other, Error. Default enforces the OVOS universal donor policy (Apache 2.0). |
+| `warn_only` | boolean | `false` | When true, report license violations in the PR comment but do NOT fail the job. Useful for repos in transition or where a violation needs review before fixing. |
+| `pr_comment` | boolean | `true` | Post a section in the shared 'OVOS PR Checks' comment on the PR. Only runs when the workflow is triggered by a pull_request event. |
+| `deny_no_metadata` | string | `""` | Comma-separated package names that ship no licence metadata but whose PyPI history a maintainer has read and confirmed carries a forbidden licence. Such a package fails the hard check instead of being excluded as a WARN, without editing this shared workflow. |
+| `wheel_licences` | string | `warn` | Check that the License-Expression and License-File of the built wheel list the licence files and the large data folders that the wheel ships (scripts/check_wheel_licences.py). "fail" fails the job, "warn" reports only, "off" skips the job. Exceptions go in the caller's pyproject.toml, [tool.wheel-licence-check.allow], one path with a reason each. |
+<!-- /inputs -->
 
 ### PR comment content
 
@@ -800,6 +806,26 @@ The comment includes:
 - License distribution summary (e.g. `42× MIT, 18× Apache Software License, ...`)
 - Full per-package breakdown in a collapsible `<details>` table with columns: Package, Version, License, URL. Packages with violations are flagged with ⚠️.
 - Policy footnote
+
+### Wheel licences
+
+The `wheel_licences` job builds the wheel of the caller (`uv build --wheel`) and runs `scripts/check_wheel_licences.py` on it. The job reads `License-Expression` and `License-File` from the wheel `METADATA`. It finds a problem when:
+
+1. A licence file in the wheel (`LICENSE*`, `LICENCE*`, `NOTICE*`, `COPYING*`) names a licence (an SPDX id or a Creative Commons name) that `License-Expression` does not list.
+2. The wheel ships a licence file that `License-File` does not list.
+3. A folder holds a data file of more than 200 kB, and no licence file is in that folder or in a parent folder.
+
+The `wheel_licences` input sets the result. `warn` (the default) gives a warning annotation and a job summary, and the job passes. `fail` fails the job. `off` skips the job. A wheel that does not build gives the same result as a problem: a warning in `warn` mode.
+
+A caller allows an exception in its `pyproject.toml`, one path with a reason each:
+
+```toml
+[tool.wheel-licence-check.allow]
+"pkg/_thirdparty/x/LICENSE-CC-BY-4.0.txt" = "covers model files that download at run time; the wheel has none"
+"pkg/data/own" = "data written by the authors of the package, under the package licence"
+```
+
+A licence file key stops rule 1 for that file. A folder key stops rule 3 for that folder and its sub-folders. A key that matches no file in the wheel is a problem, so a stale entry cannot stay.
 
 ### Typical usage
 
@@ -1359,6 +1385,7 @@ The following workflows post their results as named sections in a **single share
 | Workflow | Section ID | Section title |
 |----------|-----------|---------------|
 | `license-check.yml` | `license` | `⚖️ License Check` |
+| `license-check.yml` | `wheel-licences` | `📦 Wheel licences` |
 | `python-support.yml` | `python_support` | `🐍 Python Support` |
 | `build-tests.yml` | `build` | `🔨 Build Tests` |
 | `opm-check.yml` | `opm` | `🔌 Plugin Detection` |

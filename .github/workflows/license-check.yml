@@ -36,9 +36,11 @@ on:
       runner:
         type: string
         default: "ubuntu-latest"
+        description: "Runner label"
       python_version:
         type: string
         default: "3.14"
+        description: "Python version"
       install_extras:
         type: string
         default: ""
@@ -90,6 +92,16 @@ on:
           whose PyPI history a maintainer has read and confirmed carries a
           forbidden licence. Such a package fails the hard check instead of
           being excluded as a WARN, without editing this shared workflow.
+      wheel_licences:
+        type: string
+        default: "warn"
+        description: >
+          Check that the License-Expression and License-File of the built
+          wheel list the licence files and the large data folders that the
+          wheel ships (scripts/check_wheel_licences.py). "fail" fails the job,
+          "warn" reports only, "off" skips the job. Exceptions go in the
+          caller's pyproject.toml, [tool.wheel-licence-check.allow], one path
+          with a reason each.
 
 # uv installs into the setup-python interpreter (no venv on the runner)
 env:
@@ -1246,3 +1258,71 @@ jobs:
         if: ${{ steps.recheck.outputs.still_failing == 'true' && inputs.warn_only }}
         run: |
           echo "::warning::License violations found (warn_only=true — job not failed). See PR comment for details."
+
+  # The licence files and large data that the package itself ships, compared
+  # with its own License-Expression and License-File. license_tests above
+  # audits the dependencies; this job audits the wheel. A wheel that does not
+  # build gives the same non-zero exit as a finding, so "warn" reports a
+  # build failure as a warning and never as a job error.
+  wheel_licences:
+    if: ${{ inputs.wheel_licences != 'off' }}
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 10
+    permissions:
+      pull-requests: write
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Checkout gh-automations scripts
+        uses: actions/checkout@v7
+        with:
+          repository: OpenVoiceOS/gh-automations
+          ref: ${{ inputs.gh_automations_ref }}
+          path: _gh_automations/
+
+      - name: Setup Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: ${{ inputs.python_version }}
+
+      - name: Install uv
+        run: pip install uv
+
+      - name: Check the wheel licences
+        id: wheel
+        run: |
+          set +e
+          python3 _gh_automations/scripts/check_wheel_licences.py --build . > /tmp/wheel-licences.txt 2>&1
+          rc=$?
+          set -e
+          if [ "$rc" -ne 0 ]; then echo "failed=true" >> "$GITHUB_OUTPUT"; fi
+          cat /tmp/wheel-licences.txt
+          {
+            echo '```'
+            cat /tmp/wheel-licences.txt
+            echo '```'
+          } > /tmp/wheel-licences.md
+          cat /tmp/wheel-licences.md >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Post wheel licence section to PR comment
+        if: ${{ inputs.pr_comment && github.event_name == 'pull_request' }}
+        run: |
+          python3 _gh_automations/scripts/update_pr_comment.py \
+            --repo "${{ github.repository }}" \
+            --pr "${{ github.event.pull_request.number }}" \
+            --section-id "wheel-licences" \
+            --title "📦 Wheel licences" \
+            --content-file /tmp/wheel-licences.md
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Fail job if the wheel licences do not match the metadata
+        if: ${{ steps.wheel.outputs.failed == 'true' && inputs.wheel_licences == 'fail' }}
+        run: |
+          echo "The wheel licence metadata does not match its licence files, or the wheel did not build. See the report above."
+          exit 1
+
+      - name: Warn about wheel licence mismatches
+        if: ${{ steps.wheel.outputs.failed == 'true' && inputs.wheel_licences != 'fail' }}
+        run: echo "::warning::The wheel licence metadata does not match its licence files, or the wheel did not build (wheel_licences=warn, job not failed). See the job summary."
