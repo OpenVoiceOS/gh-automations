@@ -815,6 +815,8 @@ The `wheel_licences` job builds the wheel of the caller (`uv build --wheel`) and
 2. The wheel ships a licence file that `License-File` does not list.
 3. A folder holds a data file of more than 200 kB, and no licence file is in that folder or in a parent folder.
 
+For a src layout, rule 2 also accepts a License-File entry. The copy under `.dist-info/licenses/` must have the same content as the package file.
+
 The `wheel_licences` input sets the result. `warn` (the default) gives a warning annotation and a job summary, and the job passes. `fail` fails the job. `off` skips the job. A wheel that does not build gives the same result as a problem: a warning in `warn` mode.
 
 A caller allows an exception in its `pyproject.toml`, one path with a reason each:
@@ -825,7 +827,7 @@ A caller allows an exception in its `pyproject.toml`, one path with a reason eac
 "pkg/data/own" = "data written by the authors of the package, under the package licence"
 ```
 
-A licence file key stops rule 1 for that file. A folder key stops rule 3 for that folder and its sub-folders. A key that matches no file in the wheel is a problem, so a stale entry cannot stay.
+A licence file key stops rules 1 and 2 for that file. A folder key stops rule 3 for that folder and its sub-folders. A key that matches no file in the wheel is a problem, so a stale entry cannot stay.
 
 ### Typical usage
 

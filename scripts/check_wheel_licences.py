@@ -14,7 +14,7 @@ A repository can allow an exception with a reason, in its pyproject.toml:
     "pkg/_thirdparty/x/LICENSE-CC-BY-4.0.txt" = "covers model files that download at run time; the wheel has none"
     "pkg/data/own" = "data written by the authors of the package, under the package licence"
 
-A key that is a licence file stops rule 1 for that file. A key that is a folder stops rule 3 for that folder
+A key that is a licence file stops rules 1 and 2 for that file. A key that is a folder stops rule 3 for that folder
 and its sub-folders. A key that matches no file in the wheel is an error, so a stale entry does not stay.
 
 Usage:
@@ -38,6 +38,12 @@ CODE_SUFFIXES = (".py", ".pyi", ".pyc", ".so", ".pyd", ".dll", ".dylib")
 # Text by which a licence file names a licence -> a pattern that an identifier in the expression must match
 # for the licence to count as listed. CC BY must not match CC BY-SA, CC BY-NC or CC BY-ND.
 CC_VARIANT = r"(?![ -](SA|NC|ND)\b)"
+# MPL and EPL define Secondary License by naming GNU licences. Those names
+# are options in the definition, not the licence of the text itself.
+SECONDARY_LICENSE_DEFINITION = re.compile(
+    r"\bsecondary\s+licen[cs]e\b[\"'“”]?\s+means\s+.*?\.(?=\s|$)",
+    re.IGNORECASE | re.DOTALL,
+)
 LICENCES = {
     "Apache-2.0": (r"Apache License,? (Version )?2\.0|\bApache-2\.0\b", r"Apache-2\.0"),
     "MIT": (r"\bMIT License\b|\bMIT-licen[cs]ed\b", r"MIT(-0)?"),
@@ -48,7 +54,7 @@ LICENCES = {
     "CC0-1.0": (r"\bCC0[ -]1\.0\b", r"CC0-1\.0"),
     "CC-BY-SA": (r"\bCC[ -]BY-SA\b|Attribution-ShareAlike \d", r"CC-BY-SA-.*"),
     "CC-BY": (rf"\bCC[ -]BY{CC_VARIANT}[ -]\d\.\d\b|Creative Commons Attribution \d\.\d", r"CC-BY-\d\.\d"),
-    "CC-BY-NC": (r"\bCC[ -]BY-NC\b|NonCommercial", r"CC-BY-NC.*"),
+    "CC-BY-NC": (r"\bCC[ -]BY-NC\b|Attribution-NonCommercial\b", r"CC-BY-NC.*"),
     "CC-BY-ND": (r"\bCC[ -]BY-ND\b|NoDerivatives", r"CC-BY(-NC)?-ND.*"),
     "MPL-2.0": (r"Mozilla Public License,? (Version |v\. ?)?2\.0|\bMPL-2\.0\b", r"MPL-2\.0"),
     "GPL-family": (r"GNU (Lesser |Affero |Library )?General Public License|\b[AL]?GPL(v?\d|-\d)",
@@ -59,6 +65,7 @@ LICENCES = {
 
 def licences_named(text):
     """The licences that a licence text names."""
+    text = SECONDARY_LICENSE_DEFINITION.sub("", text)
     return {name for name, (pattern, _) in LICENCES.items() if re.search(pattern, text, re.IGNORECASE)}
 
 
@@ -104,7 +111,8 @@ def check(wheel_path, allow):
     # A licence file at its path in the package, or its PEP 639 copy under .dist-info/licenses/.
     licence_files = {}
     for n in names:
-        if n.endswith("/") or not LICENCE_FILE.match(n.rsplit("/", 1)[-1]):
+        if (n.endswith("/") or n.endswith(CODE_SUFFIXES)
+                or not LICENCE_FILE.match(n.rsplit("/", 1)[-1])):
             continue
         if n.startswith(dist_info + "licenses/"):
             licence_files.setdefault(n[len(dist_info + "licenses/"):], n)
@@ -112,15 +120,28 @@ def check(wheel_path, allow):
             licence_files[n] = n
     used_allow = set()
 
+    def listed_file(path, member):
+        if path in license_files:
+            return True
+        # PEP 639 keeps the source path in License-File and in the dist-info
+        # copy. A src layout drops the leading src/ from the package copy.
+        content = wheel.read(member)
+        return any(
+            listed.endswith("/" + path)
+            and dist_info + "licenses/" + listed in names
+            and wheel.read(dist_info + "licenses/" + listed) == content
+            for listed in license_files
+        )
+
     for path, member in sorted(licence_files.items()):
         named = licences_named(wheel.read(member).decode("utf-8", "ignore"))
         report.append(f"  {path}: {sorted(named) or 'no licence the check knows'}")
-        if path not in license_files:
-            errors.append(f"{path}: the wheel ships it, but License-File does not list it")
         if path in allow:
             used_allow.add(path)
             report.append(f"    allowed: {allow[path]}")
             continue
+        if not listed_file(path, member):
+            errors.append(f"{path}: the wheel ships it, but License-File does not list it")
         if not named:
             warnings.append(f"{path}: names no licence that the check knows; read it")
         missing = sorted(lic for lic in named if not listed(lic, ids))

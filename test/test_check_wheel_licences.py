@@ -15,6 +15,21 @@ spec.loader.exec_module(cwl)
 
 APACHE = "Apache License\nVersion 2.0, January 2004\n"
 CC_BY_SA = "Licence: Creative Commons Attribution-ShareAlike 4.0 International (CC BY-SA 4.0).\n"
+GPL_NONCOMMERCIAL = """GNU GENERAL PUBLIC LICENSE
+Version 3, 29 June 2007
+This alternative is allowed only occasionally and noncommercially.
+This alternative is allowed only for noncommercial distribution.
+"""
+MPL_SECONDARY = """Mozilla Public License Version 2.0
+1.12. "Secondary License"
+    means either the GNU General Public License, Version 2.0, the GNU
+    Lesser General Public License, Version 2.1, the GNU Affero General
+    Public License, Version 3.0, or any later versions of those
+    licenses.
+"""
+EPL_SECONDARY = """Eclipse Public License - v 2.0
+“Secondary License” means either the GNU General Public License, Version 2.0, or any later versions of that license, including any exceptions or additional permissions as identified by the initial Contributor.
+"""
 BIG = "x" * (cwl.LARGE + 1)
 
 
@@ -49,6 +64,21 @@ def test_patterns_tell_the_licences_apart():
     assert not cwl.listed("CC-BY", cwl.expression_ids("Apache-2.0 AND CC-BY-SA-4.0"))
 
 
+def test_gpl_wording_does_not_name_cc_by_nc():
+    # SPDX GPL-3.0-only uses "noncommercially"; GPL-2.0-only uses
+    # "noncommercial distribution". Neither names a Creative Commons licence.
+    assert cwl.licences_named(GPL_NONCOMMERCIAL) == {"GPL-family"}
+    assert cwl.licences_named("noncommercial use only") == set()
+    assert cwl.licences_named("Creative Commons Attribution-NonCommercial 4.0 International") == {"CC-BY-NC"}
+
+
+def test_secondary_license_definitions_do_not_name_gpl():
+    # MPL and EPL name the GNU licences only as optional Secondary Licenses.
+    assert cwl.licences_named(MPL_SECONDARY) == {"MPL-2.0"}
+    assert cwl.licences_named(EPL_SECONDARY) == set()
+    assert cwl.licences_named("GNU GENERAL PUBLIC LICENSE\nVersion 3, 29 June 2007") == {"GPL-family"}
+
+
 def test_a_clean_wheel_passes(tmp_path):
     files = {"pkg/data/wiki/LICENSE": CC_BY_SA, "pkg/data/wiki/words.json": BIG}
     wheel = make_wheel(tmp_path, files, "Apache-2.0 AND CC-BY-SA-4.0", ("LICENSE", "pkg/data/wiki/LICENSE"))
@@ -68,6 +98,35 @@ def test_a_licence_the_expression_does_not_list_fails(tmp_path):
 def test_a_licence_file_that_license_file_does_not_list_fails(tmp_path):
     wheel = make_wheel(tmp_path, {"pkg/data/wiki/LICENSE": CC_BY_SA}, "Apache-2.0 AND CC-BY-SA-4.0")
     assert errors(wheel) == ["pkg/data/wiki/LICENSE: the wheel ships it, but License-File does not list it"]
+
+
+def test_a_src_layout_licence_file_matches_its_dist_info_copy(tmp_path):
+    path = "pkg/data/wiki/LICENSE"
+    files = {path: CC_BY_SA, f"pkg-1.0.dist-info/licenses/src/{path}": CC_BY_SA}
+    wheel = make_wheel(
+        tmp_path,
+        files,
+        "Apache-2.0 AND CC-BY-SA-4.0",
+        ("LICENSE", f"src/{path}"),
+    )
+    assert errors(wheel) == []
+
+
+def test_code_modules_are_not_licence_files(tmp_path):
+    files = {
+        "pkg/license.py": "GNU GENERAL PUBLIC LICENSE\nVersion 3, 29 June 2007\n",
+        "pkg/notices.py": "NOTICE: this is a Python module, not a licence file.\n",
+        "pkg/copying_utils.py": "COPYING utility functions.\n",
+    }
+    wheel = make_wheel(tmp_path, files, "Apache-2.0", ("LICENSE",))
+    assert errors(wheel) == []
+
+
+def test_a_file_allow_key_stops_rule_two(tmp_path):
+    path = "pkg/data/wiki/LICENSE"
+    wheel = make_wheel(tmp_path, {path: CC_BY_SA}, "Apache-2.0 AND CC-BY-SA-4.0")
+    assert errors(wheel) == [f"{path}: the wheel ships it, but License-File does not list it"]
+    assert errors(wheel, {path: "src layout copy"}) == []
 
 
 def test_large_data_without_a_licence_file_fails(tmp_path):
