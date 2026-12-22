@@ -1,0 +1,11 @@
+name: tmp proof timeout default
+on:
+  pull_request:
+    branches: [dev]
+jobs:
+  build:
+    uses: ./.github/workflows/build-tests.yml
+    with:
+      python_versions: '["3.12"]'
+      pr_comment: false
+      system_deps: "jq && sleep 2700"
