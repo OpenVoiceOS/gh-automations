@@ -49,7 +49,8 @@ Runs on PR merge to `dev`. Bumps the version, optionally updates changelog and c
 
 | Job | Condition | Description |
 |-----|-----------|-------------|
-| `bump_version` | `merged == true && not a skipped bot \|\| workflow_dispatch` | Determines bump type from PR labels, or on `workflow_dispatch` from the labels of the PRs merged since the last alpha, calls `update_version.py`, commits and pushes to `branch` via `git-auto-commit-action@v5`. Skips PRs from `allcontributors[bot]` and `pre-commit-ci[bot]` when `skip_bot_prs: true`. |
+| `changed_files` | `merged == true` | Reads the names of the changed files with `scripts/docs_only.py`. When it fails, the merge makes an alpha. |
+| `bump_version` | `merged == true && not a skipped bot && not only documentation \|\| workflow_dispatch` | Determines bump type from PR labels, or on `workflow_dispatch` from the labels of the PRs merged since the last alpha, calls `update_version.py`, commits and pushes to `branch` via `git-auto-commit-action@v5`. Skips PRs from `allcontributors[bot]` and `pre-commit-ci[bot]` when `skip_bot_prs: true`. |
 | `update_changelog` | `update_changelog: true` + `bump_version` succeeded | Calls `github-changelog-generator-action@v2.3`, commits result |
 | `tag_prerelease` | `publish_prerelease: true` + `bump_version` succeeded | Creates GitHub pre-release via `ncipollo/release-action@v1` |
 
@@ -66,6 +67,8 @@ Runs on PR merge to `dev`. Bumps the version, optionally updates changelog and c
 - Triggered manually (`workflow_dispatch`)
 
 This prevents spurious runs when a PR is closed without merging.
+
+A merge that changes only documentation publishes nothing, and `version` is empty. See [maintenance.md](maintenance.md#documentation-only-merges).
 
 ### Typical usage
 
@@ -1512,6 +1515,14 @@ Bump rules (implemented at `scripts/update_version.py:37-52`):
 | `minor` | `MINOR += 1`, `BUILD = 0`, `ALPHA = 1` |
 | `build` | `BUILD += 1`, `ALPHA = 1` |
 | `alpha` | `ALPHA += 1`; if currently stable (`ALPHA == 0`): `BUILD += 1` first |
+
+### `scripts/docs_only.py`
+
+Prints `docs_only=true` when a pull request changed only documentation, else `docs_only=false`. `publish-alpha.yml` makes no alpha for `true`. `--expected` is the number of changed files in the event: a list with another length gives `false`. Needs `gh` and `GH_TOKEN`.
+
+```
+python scripts/docs_only.py --repo OpenVoiceOS/ovos-utils --pr 12 --expected 3
+```
 
 ### `scripts/unreleased_prs.py`
 

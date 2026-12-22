@@ -394,6 +394,7 @@ Configure under repo Settings → Branches:
 |-------|-----------|--------|
 | `github-actions[bot]` | `publish_stable.yml` `if:` guard | Prevents loop when the version commit pushes to `master` |
 | Closed-but-unmerged PRs | `publish-alpha.yml` `bump_version` job `if:` | Only runs when `merged == true` |
+| Merges that change only documentation | `publish-alpha.yml` `changed_files` job | The package code is the same |
 
 Manual dispatch (`workflow_dispatch`) is always allowed for both `release_workflow.yml` and `publish_stable.yml`.
 
