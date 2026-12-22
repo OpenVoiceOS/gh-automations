@@ -1523,16 +1523,6 @@ python scripts/unreleased_prs.py --repo OpenVoiceOS/ovos-utils --branch dev
 
 ---
 
-### `scripts/release_fork_merges.py`
-
-Finds the merged fork pull requests that got no alpha, and starts `release_workflow.yml` in those repos. Without `--start` it only reports. `release-fork-merges.yml` runs it. See [Merges from a fork](release-flow.md#merges-from-a-fork).
-
-```
-python scripts/release_fork_merges.py --owner OpenVoiceOS --days 7 [--start]
-```
-
----
-
 ### `scripts/remove_alpha.py`
 
 Sets `VERSION_ALPHA = 0` in a `version.py` file (declares stable).

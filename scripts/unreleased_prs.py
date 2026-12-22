@@ -1,8 +1,8 @@
-"""List the pull requests merged to a branch that no alpha carries yet.
+"""List the labels of the pull requests merged to a branch since its last alpha.
 
-Prints a JSON array of their labels, in the shape of
-github.event.pull_request.labels. A workflow_dispatch run has no pull request
-in its event, so publish-alpha.yml reads the labels from here.
+Prints a JSON array in the shape of github.event.pull_request.labels. A
+workflow_dispatch run has no pull request in its event, so publish-alpha.yml
+reads the labels from here.
 
 Usage (needs gh and GH_TOKEN):
     python unreleased_prs.py --repo OpenVoiceOS/ovos-utils --branch dev
@@ -29,10 +29,7 @@ query($owner: String!, $name: String!, $ref: String!) {
               messageHeadline
               associatedPullRequests(first: 5) {
                 nodes {
-                  number
-                  mergedAt
-                  isCrossRepository
-                  headRefOid
+                  baseRefName
                   mergeCommit { oid }
                   labels(first: 50) { nodes { name } }
                 }
@@ -47,32 +44,27 @@ query($owner: String!, $name: String!, $ref: String!) {
 """
 
 
-def gh_api(*args):
-    out = subprocess.run(["gh", "api", *args], check=True, capture_output=True, text=True).stdout
-    return json.loads(out) if out.strip() else None
+def history(repo, branch):
+    """The newest 100 commits of the branch, newest first."""
+    owner, name = repo.split("/")
+    out = subprocess.run(
+        ["gh", "api", "graphql", "-f", f"query={HISTORY}", "-f", f"owner={owner}", "-f", f"name={name}",
+         "-f", f"ref=refs/heads/{branch}"], check=True, capture_output=True, text=True).stdout
+    return json.loads(out)["data"]["repository"]["ref"]["target"]["history"]["nodes"]
 
 
-def graphql(query, **variables):
-    fields = [arg for key, value in variables.items() for arg in ("-f", f"{key}={value}")]
-    return gh_api("graphql", "-f", f"query={query}", *fields)["data"]
-
-
-def since_last_alpha(commits):
-    """The pull requests that merged above the newest alpha bump, newest first."""
-    prs = []
+def unreleased_labels(commits, branch):
+    labels = []
     for commit in commits:
         title = commit["messageHeadline"]
         if BUMP.match(title) and not STABLE_BUMP.match(title):
             break
-        prs += [pr for pr in commit["associatedPullRequests"]["nodes"]
-                if pr["mergeCommit"] and pr["mergeCommit"]["oid"] == commit["oid"]]
-    return prs
-
-
-def unreleased_prs(repo, branch):
-    owner, name = repo.split("/")
-    ref = graphql(HISTORY, owner=owner, name=name, ref=f"refs/heads/{branch}")["repository"]["ref"]
-    return since_last_alpha(ref["target"]["history"]["nodes"]) if ref else []
+        for pr in commit["associatedPullRequests"]["nodes"]:
+            # a release pull request merged to master comes back by sync_dev
+            if (pr["baseRefName"] == branch and pr["mergeCommit"]
+                    and pr["mergeCommit"]["oid"] == commit["oid"]):
+                labels += pr["labels"]["nodes"]
+    return labels
 
 
 if __name__ == "__main__":
@@ -80,5 +72,4 @@ if __name__ == "__main__":
     parser.add_argument("--repo", required=True, help="owner/name")
     parser.add_argument("--branch", default="dev")
     args = parser.parse_args()
-    print(json.dumps([label for pr in unreleased_prs(args.repo, args.branch)
-                      for label in pr["labels"]["nodes"]]))
+    print(json.dumps(unreleased_labels(history(args.repo, args.branch), args.branch)))

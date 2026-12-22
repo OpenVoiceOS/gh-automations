@@ -101,26 +101,6 @@ release_workflow.yml  (per-repo)
 
 ---
 
-## Merges from a fork
-
-GitHub gives the `pull_request` run of a fork a read-only `GITHUB_TOKEN` and no secrets, also after the merge. [The `pull_request` reference](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#pull_request) states this rule. So `release_workflow.yml` fails in `bump_version`, and the merge makes no alpha. `publish-alpha.yml` cannot repair that, because [a called workflow can only reduce the permissions of its caller](https://docs.github.com/en/actions/reference/workflows-and-actions/reusing-workflow-configurations).
-
-`release-fork-merges.yml` runs in this repo every 15 minutes. It starts `release_workflow.yml` on `dev` by `workflow_dispatch` in each public repo of the organisation where all of these are true:
-
-- A fork pull request merged to `dev` in the last 7 days.
-- No alpha bump commit is above that merge on `dev`.
-- The release run of that merge failed.
-- No release run is active.
-- No `workflow_dispatch` run started after the merge.
-
-The bump commit stops the next sweep, so one merge gets one alpha. Two fork merges close together share one alpha. The last condition stops a loop when a release fails for another reason. The sweep then gives a warning, and a person must read the log of the release run.
-
-The sweep signs in as a GitHub App. [Alpha App](repo-setup.md#alpha-app) gives the setup. Without the App, the sweep only reports the repos that wait for an alpha.
-
-A repo that starts its release on `pull_request_target` releases a fork merge itself, and the sweep leaves it alone.
-
----
-
 ## Stable Release (on PR merge to `master`)
 
 The `release-X.Y.ZaN` PR opened by the alpha flow requires **human review** before merging. This is the only manual gate in the pipeline.

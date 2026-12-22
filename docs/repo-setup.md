@@ -375,28 +375,6 @@ Configure these under repo Settings → Secrets and variables → Actions:
 
 For organisation repos, these are usually set at the organisation level and inherited.
 
-### Alpha App
-
-`release-fork-merges.yml` in `gh-automations` needs a GitHub App to [start the alpha of a merged fork pull request](release-flow.md#merges-from-a-fork) in other repos. The App uses [workload federation](https://docs.github.com/en/apps/creating-github-apps/registering-a-github-app/creating-a-workload-federation-policy-for-a-github-app), so no private key is stored. A caller repo needs no change.
-
-An organisation owner does this setup once:
-
-1. Register a GitHub App in the organisation. Select "Only on this account", and disable the webhook.
-2. Give it the repository permissions `Actions: write`, `Contents: read` and `Pull requests: read`.
-3. In the App settings, open **Credentials**, then **Workload federation**, and create one policy:
-
-   | Field | Value |
-   |-------|-------|
-   | Repository | `OpenVoiceOS/gh-automations` |
-   | Workflow file | `.github/workflows/release-fork-merges.yml` |
-   | Branch | `dev` |
-   | Events | `schedule`, `workflow_dispatch` |
-
-4. Install the App on all repositories of the organisation.
-5. In `gh-automations`, add the Actions variable `ALPHA_APP_CLIENT_ID` with the client ID of the App.
-
-To test the setup, start `Release Fork Merges` by hand. To see the waiting repos without a release, set `dry_run`.
-
 ---
 
 ## Branch Protection (recommended)
