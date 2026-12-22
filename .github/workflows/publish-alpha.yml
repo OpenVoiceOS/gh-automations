@@ -144,16 +144,20 @@ jobs:
         # isn't working", the default bug label) ended the quoted string
         env:
           PR_LABELS: ${{ toJson(github.event.pull_request.labels) }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          BRANCH: ${{ inputs.branch }}
+          SCRIPTS: ${{ github.workspace }}/action/github/scripts
+          GH_TOKEN: ${{ github.token }}
         run: |
-          if [ -z "${{ github.event.pull_request.number }}" ]; then
-            LABELS=""
-          else
-            LABELS=$(printf '%s' "$PR_LABELS" | jq -r 'map(.name) | join(" ")')
+          # A workflow_dispatch event names no pull request. The run releases
+          # every merge since the last alpha, so their labels decide the bump.
+          if [ -z "$PR_NUMBER" ]; then
+            PR_LABELS=$(python "$SCRIPTS/unreleased_prs.py" --repo "$GITHUB_REPOSITORY" --branch "$BRANCH") || {
+              echo "::warning title=Labels not read::could not list the merged pull requests, so only the alpha number goes up"
+              PR_LABELS='[]'
+            }
           fi
-
-          if [ -z "$LABELS" ]; then
-            LABELS=""
-          fi
+          LABELS=$(printf '%s' "$PR_LABELS" | jq -r 'map(.name) | join(" ")')
 
           echo "Labels: $LABELS"
 
