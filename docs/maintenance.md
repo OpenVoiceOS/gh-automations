@@ -27,6 +27,14 @@ The safety rules for workflow files are in [index.md](index.md#for-agents).
 - `publish-alpha.yml`: the `bump_version` job runs only when the pull request is merged, or on `workflow_dispatch`. With `skip_bot_prs: true` (the default), it skips pull requests from `allcontributors[bot]` and `pre-commit-ci[bot]`. Renovate and Dependabot pull requests make an alpha.
 - `publish-stable.yml`: the `bump_version` job skips when `github.actor` is `github-actions[bot]`. This stops a loop when the version commit starts another push event.
 
+## Release-trigger rollout
+
+The callers move from `pull_request` to `pull_request_target`, so that the merge of a fork pull request can publish. Each caller gets one pull request from the branch `ci/release-on-fork-merge`. The `if` of `bump_version` in `publish-alpha.yml` skips a merge from that branch, because the change is not in the package. All later jobs need `bump_version`, so the merge publishes nothing.
+
+The condition also tests that the head repo is the caller itself. A fork that uses the same branch name still gets its alpha.
+
+Remove the condition, `test/test_publish_alpha_rollout_skip.py` and this section when the rollout is complete.
+
 ## Open issues
 
 ### Deprecated workflows pending removal

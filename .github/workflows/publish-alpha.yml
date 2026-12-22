@@ -91,9 +91,15 @@ jobs:
     # Skip PRs opened by maintenance bots that don't change runtime code (when skip_bot_prs: true).
     # Dependency-update bots (renovate, dependabot) are intentionally NOT skipped — dep updates
     # should produce a new alpha release.
+    # The release-trigger rollout changes only the caller's workflow file, so its branch makes no
+    # alpha. The head repo test keeps a fork from using that branch name (docs/maintenance.md).
     if: |
       (
         github.event.pull_request.merged == true &&
+        !(
+          github.event.pull_request.head.repo.full_name == github.repository &&
+          github.event.pull_request.head.ref == 'ci/release-on-fork-merge'
+        ) &&
         (
           !inputs.skip_bot_prs ||
           (
