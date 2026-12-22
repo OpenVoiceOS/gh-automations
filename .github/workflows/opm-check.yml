@@ -292,7 +292,7 @@ jobs:
 
   post_opm_report:
     needs: opm_check
-    if: ${{ always() && inputs.pr_comment && github.event_name == 'pull_request' }}
+    if: ${{ !cancelled() && inputs.pr_comment && github.event_name == 'pull_request' }}
     runs-on: ${{ inputs.runner }}
     timeout-minutes: 20
     permissions:
