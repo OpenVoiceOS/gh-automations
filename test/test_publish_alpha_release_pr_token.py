@@ -65,7 +65,6 @@ def gh_calls(tmp_path, app_token):
             (line.split(" ", 1) for line in log.read_text().splitlines())}
 
 
-@pytest.mark.xfail(strict=True, reason="gh-automations#188")
 def test_release_pr_is_opened_with_the_app_token(tmp_path):
     assert gh_calls(tmp_path, app_token="app-token") == {
         "pr list": "workflow-token",

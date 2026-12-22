@@ -78,6 +78,9 @@ on:
       MATRIX_TOKEN:
         required: false
         description: "Matrix access token for notifications. Required when notify_matrix: true."
+      RELEASE_APP_PRIVATE_KEY:
+        required: false
+        description: "Private key of the GitHub App that opens the release PR. The caller's RELEASE_APP_ID variable names the App. Without both, GITHUB_TOKEN opens the PR and its CI waits for approval."
     outputs:
       version:
         description: Updated version
@@ -327,6 +330,8 @@ jobs:
     permissions:
       contents: write
       pull-requests: write
+    env:
+      HAS_RELEASE_APP: ${{ vars.RELEASE_APP_ID != '' && secrets.RELEASE_APP_PRIVATE_KEY != '' }}
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v7
@@ -343,9 +348,27 @@ jobs:
           # -B force-creates the branch so retries don't fail if the branch already exists
           git checkout -B release-${VERSION}
           git push origin release-${VERSION} --force
+      # GitHub holds the pull_request runs of a PR that GITHUB_TOKEN opened
+      # until a person approves them. A PR that an App opened runs its CI.
+      # The token reaches this repository only, and cannot push.
+      - name: Get the release App token
+        id: app-token
+        if: env.HAS_RELEASE_APP == 'true'
+        # a bad key must not stop the release proposal
+        continue-on-error: true
+        uses: actions/create-github-app-token@v3
+        with:
+          app-id: ${{ vars.RELEASE_APP_ID }}
+          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+          permission-contents: read
+          permission-pull-requests: write
+      - name: Warn when the release App gives no token
+        if: env.HAS_RELEASE_APP == 'true' && steps.app-token.outcome == 'failure'
+        run: echo "::warning title=Release App token failed::GITHUB_TOKEN opens the release PR, so its CI waits for approval. Check RELEASE_APP_ID, RELEASE_APP_PRIVATE_KEY and the App installation."
       - name: Open Pull Request from release branch to default branch
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PR_TOKEN: ${{ steps.app-token.outputs.token || secrets.GITHUB_TOKEN }}
         run: |
           VERSION="${{needs.bump_version.outputs.version}}"
           BASE="${{ inputs.base_branch }}"
@@ -383,7 +406,7 @@ jobs:
               gh pr close "${PR}" --delete-branch --repo "${{ github.repository }}" || echo "Failed to close #${PR} — continuing"
             done
 
-            gh pr create \
+            GH_TOKEN="$PR_TOKEN" gh pr create \
               --repo "${{ github.repository }}" \
               --title "Release ${VERSION}" \
               --body "Human review requested! This supersedes any earlier open release proposal for this repository." \

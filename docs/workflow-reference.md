@@ -38,6 +38,14 @@ Runs on PR merge to `dev`. Bumps the version, optionally updates changelog and c
 | `runner` | string | `ubuntu-latest` | Runner label |
 | `setup_py` | string | `setup.py` | **Deprecated.** Accepted but not used. Version is read from `version_file`. |
 
+### Secrets
+
+| Secret | Description |
+|--------|-------------|
+| `PYPI_TOKEN` | PyPI token. Required when `publish_pypi: true` |
+| `MATRIX_TOKEN` | Matrix token. Required when `notify_matrix: true` |
+| `RELEASE_APP_PRIVATE_KEY` | Optional. Private key of the [release App](repo-setup.md#release-app) |
+
 ### Outputs
 
 | Output | Description |
@@ -55,7 +63,7 @@ Runs on PR merge to `dev`. Bumps the version, optionally updates changelog and c
 
 | Job | Condition | Description |
 |-----|-----------|-------------|
-| `propose_release` | `propose_release: true` + `bump_version` succeeded | Creates `release-X.Y.ZaN` branch, opens PR to `master` via GitHub API. Opening a new proposal closes the repository's earlier open `release-*` proposals and deletes their branches. |
+| `propose_release` | `propose_release: true` + `bump_version` succeeded | Creates `release-X.Y.ZaN` branch, opens PR to `master` with the release App token when one is configured, else with `GITHUB_TOKEN`. Opening a new proposal closes the repository's earlier open `release-*` proposals and deletes their branches. |
 | `publish_pypi` | `publish_pypi: true` + `bump_version` succeeded | Builds with `python -m build`, publishes via `pypa/gh-action-pypi-publish@master` |
 | `notify` | `notify_matrix: true` + `bump_version` succeeded + PR merged | Calls `notify-matrix.yml` with a canned message |
 

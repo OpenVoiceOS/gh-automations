@@ -372,8 +372,29 @@ Configure these under repo Settings → Secrets and variables → Actions:
 |--------|-------|
 | `PYPI_TOKEN` | Publish to PyPI (both alpha and stable) |
 | `MATRIX_TOKEN` | Post notifications to Matrix chat (only if using `notify-matrix.yml`) |
+| `RELEASE_APP_PRIVATE_KEY` | Optional. Private key of the release App |
 
 For organisation repos, these are usually set at the organisation level and inherited.
+
+### Release App
+
+GitHub holds the CI of a pull request that `GITHUB_TOKEN` opened until a person approves it. A run that waits for more than 30 days is marked as failed. `publish-alpha.yml` opens the release PR with a GitHub App token instead when these two values exist:
+
+| Name | Kind | Value |
+|------|------|-------|
+| `RELEASE_APP_ID` | Actions variable | ID of the App |
+| `RELEASE_APP_PRIVATE_KEY` | Actions secret | Private key of the App |
+
+To set up the App:
+
+1. Create a GitHub App in the organisation. Give it the repository permissions `Contents: read` and `Pull requests: write`, and no webhook.
+2. Install the App on the repositories that call `publish-alpha.yml`.
+3. Add the variable and the secret to the organisation.
+4. In a caller that lists its secrets, add `RELEASE_APP_PRIVATE_KEY: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}`. A caller with `secrets: inherit` needs no change.
+
+The caller must use a `publish-alpha.yml` ref that declares the secret. GitHub rejects a caller that passes an undeclared secret.
+
+The App token is limited to the calling repository. It opens the PR only; `GITHUB_TOKEN` pushes the release branch. The approval rule for fork pull requests is a separate setting, and the App does not change it.
 
 ---
 
