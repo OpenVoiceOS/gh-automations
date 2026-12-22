@@ -1,0 +1,63 @@
+name: Release Fork Merges
+
+# The release run of a merged fork pull request has a read-only token and no
+# secrets, so it publishes nothing. This sweep starts release_workflow.yml again
+# in each repository where that happened. See docs/release-flow.md.
+on:
+  schedule:
+    # not at the start of the hour, when GitHub drops scheduled runs
+    - cron: "7,22,37,52 * * * *"
+  workflow_dispatch:
+    inputs:
+      days:
+        type: number
+        default: 7
+        description: "How many days back to look for merges"
+      dry_run:
+        type: boolean
+        default: false
+        description: "Report the repositories and start nothing"
+
+# two sweeps at once could start one release twice
+concurrency:
+  group: release-fork-merges
+  cancel-in-progress: false
+
+permissions: {}
+
+jobs:
+  sweep:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      id-token: write  # signs in as the GitHub App; no private key is stored
+    env:
+      START: ${{ vars.ALPHA_APP_CLIENT_ID != '' && !inputs.dry_run }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Get the App token
+        id: app-token
+        if: env.START == 'true'
+        # OIDC needs v3.5.0 or later
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e  # v3.5.0
+        with:
+          client-id: ${{ vars.ALPHA_APP_CLIENT_ID }}
+          owner: ${{ github.repository_owner }}
+          permission-actions: write
+          permission-contents: read
+          permission-pull-requests: read
+      - name: Start the missing alpha releases
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token || github.token }}
+          OWNER: ${{ github.repository_owner }}
+          DAYS: ${{ inputs.days || 7 }}
+        run: |
+          if [ "$START" = true ]; then
+            python3 scripts/release_fork_merges.py --owner "$OWNER" --days "$DAYS" --start
+          else
+            echo "::notice title=Report only::this run starts no release"
+            python3 scripts/release_fork_merges.py --owner "$OWNER" --days "$DAYS"
+          fi

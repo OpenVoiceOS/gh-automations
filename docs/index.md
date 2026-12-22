@@ -78,7 +78,7 @@ A caller that tests a branch of this repo sets both the `@<ref>` in `uses:` and 
 | `coverage-pages.yml` | Deprecated: use `coverage.yml` with `deploy_pages: true` | Legacy callers |
 | `python-support.yml` | Deprecated: use `build-tests.yml` | Legacy callers |
 
-The workflows `test.yml` and `self-check-*.yml` run on this repo only. They are not reusable.
+The workflows `test.yml`, `release-fork-merges.yml` and `self-check-*.yml` run on this repo only. They are not reusable. `release-fork-merges.yml` [starts the alpha of a merged fork pull request](release-flow.md#merges-from-a-fork) in the caller repos.
 
 ## For agents
 

@@ -49,7 +49,7 @@ Runs on PR merge to `dev`. Bumps the version, optionally updates changelog and c
 
 | Job | Condition | Description |
 |-----|-----------|-------------|
-| `bump_version` | `merged == true && not a skipped bot \|\| workflow_dispatch` | Determines bump type from PR labels, calls `update_version.py`, commits and pushes to `branch` via `git-auto-commit-action@v5`. Skips PRs from `allcontributors[bot]` and `pre-commit-ci[bot]` when `skip_bot_prs: true`. |
+| `bump_version` | `merged == true && not a skipped bot \|\| workflow_dispatch` | Determines bump type from PR labels, or on `workflow_dispatch` from the labels of the PRs merged since the last alpha, calls `update_version.py`, commits and pushes to `branch` via `git-auto-commit-action@v5`. Skips PRs from `allcontributors[bot]` and `pre-commit-ci[bot]` when `skip_bot_prs: true`. |
 | `update_changelog` | `update_changelog: true` + `bump_version` succeeded | Calls `github-changelog-generator-action@v2.3`, commits result |
 | `tag_prerelease` | `publish_prerelease: true` + `bump_version` succeeded | Creates GitHub pre-release via `ncipollo/release-action@v1` |
 
@@ -1512,6 +1512,26 @@ Bump rules (implemented at `scripts/update_version.py:37-52`):
 | `minor` | `MINOR += 1`, `BUILD = 0`, `ALPHA = 1` |
 | `build` | `BUILD += 1`, `ALPHA = 1` |
 | `alpha` | `ALPHA += 1`; if currently stable (`ALPHA == 0`): `BUILD += 1` first |
+
+### `scripts/unreleased_prs.py`
+
+Prints the labels of the pull requests that merged to a branch since the last alpha bump, as a JSON array. `publish-alpha.yml` reads the bump of a `workflow_dispatch` run from it. It reads the newest 100 commits. Needs `gh` and `GH_TOKEN`.
+
+```
+python scripts/unreleased_prs.py --repo OpenVoiceOS/ovos-utils --branch dev
+```
+
+---
+
+### `scripts/release_fork_merges.py`
+
+Finds the merged fork pull requests that got no alpha, and starts `release_workflow.yml` in those repos. Without `--start` it only reports. `release-fork-merges.yml` runs it. See [Merges from a fork](release-flow.md#merges-from-a-fork).
+
+```
+python scripts/release_fork_merges.py --owner OpenVoiceOS --days 7 [--start]
+```
+
+---
 
 ### `scripts/remove_alpha.py`
 
