@@ -146,6 +146,15 @@ env:
   UV_PRERELEASE: ${{ inputs.uv_prerelease }}
 
 jobs:
+  changed_files:
+    uses: ./.github/workflows/changed-files.yml
+    permissions:
+      contents: read
+      pull-requests: read
+    with:
+      gh_automations_ref: ${{ inputs.gh_automations_ref }}
+      runner: ${{ inputs.runner }}
+
   # Does test_path still name every test file the repository holds? A caller
   # that names a directory always passes. A caller that lists files one by one
   # passes only until the next test file is added, and then the new file runs
@@ -185,10 +194,15 @@ jobs:
           python _gh_automations/scripts/check_test_path_coverage.py "${args[@]}"
 
   build_tests:
+    needs: changed_files
+    # changed_files is skipped on events other than a pull request
+    if: ${{ !cancelled() }}
     strategy:
       fail-fast: false
       matrix:
-        python-version: ${{ fromJson(inputs.python_versions) }}
+        # A documentation-only pull request keeps one version: a deleted README can break the
+        # build, and some suites test the documentation (docs/maintenance.md).
+        python-version: ${{ fromJson(needs.changed_files.outputs.docs_only == 'true' && format('[{0}]', toJson(fromJson(inputs.python_versions)[0])) || inputs.python_versions) }}
     runs-on: ${{ inputs.runner }}
     timeout-minutes: 30
     steps:
@@ -396,7 +410,7 @@ jobs:
           retention-days: 1
 
   post_build_report:
-    needs: build_tests
+    needs: [changed_files, build_tests]
     if: ${{ always() && inputs.pr_comment && github.event_name == 'pull_request' }}
     runs-on: ${{ inputs.runner }}
     timeout-minutes: 30
@@ -420,7 +434,8 @@ jobs:
 
       - name: Format build report
         env:
-          PYTHON_VERSIONS: ${{ inputs.python_versions }}
+          PYTHON_VERSIONS: ${{ needs.changed_files.outputs.docs_only == 'true' && format('[{0}]', toJson(fromJson(inputs.python_versions)[0])) || inputs.python_versions }}
+          DOCS_ONLY: ${{ needs.changed_files.outputs.docs_only }}
           TEST_PATH: ${{ inputs.test_path }}
         run: |
           python3 - <<'PYEOF'
@@ -470,6 +485,9 @@ jobs:
           ran = {v: ran_tests(summaries[v]) for v in versions} if has_tests else {}
 
           lines = []
+          if os.environ["DOCS_ONLY"] == "true":
+              lines.append("Only documentation changed, so one Python version ran.")
+              lines.append("")
           all_ok = all(s == "success" for s in results.values())
           if all_ok:
               if not has_tests:

@@ -49,7 +49,7 @@ exit 0
 def run_block(name: str) -> str:
     path, step_name, _ = WORKFLOWS[name]
     wf = yaml.safe_load(path.read_text())
-    steps = next(iter(wf["jobs"].values()))["steps"]
+    steps = next(job for job in wf["jobs"].values() if "steps" in job)["steps"]
     step = next(s for s in steps if s.get("name") == step_name)
     return step["run"]
 

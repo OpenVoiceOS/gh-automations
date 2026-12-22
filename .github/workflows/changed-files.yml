@@ -1,0 +1,56 @@
+name: Changed Files
+# Tells the calling workflow if a pull request changes only documentation, so
+# that it can skip its heavy jobs. The answer is empty, and the caller runs
+# everything, on another event and when the file list cannot be read.
+on:
+  workflow_call:
+    inputs:
+      gh_automations_ref:
+        type: string
+        default: "dev"
+        description: >
+          Branch or sha of OpenVoiceOS/gh-automations to take the helper
+          scripts from. A caller testing a gh-automations branch passes that
+          branch here so the scripts match the workflow it calls.
+      runner:
+        type: string
+        default: "ubuntu-latest"
+        description: "Runner label"
+    outputs:
+      docs_only:
+        description: "'true' when the pull request changes only documentation"
+        value: ${{ jobs.changed_files.outputs.docs_only }}
+
+jobs:
+  changed_files:
+    if: github.event_name == 'pull_request' || github.event_name == 'pull_request_target'
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 5
+    continue-on-error: true
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      docs_only: ${{ steps.decide.outputs.docs_only }}
+    steps:
+      - name: Checkout gh-automations scripts
+        uses: actions/checkout@v7
+        with:
+          repository: OpenVoiceOS/gh-automations
+          ref: ${{ inputs.gh_automations_ref }}
+          path: _gh_automations/
+          sparse-checkout: scripts
+          persist-credentials: false
+      - name: Look for a file that is not documentation
+        id: decide
+        env:
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          CHANGED_FILES: ${{ github.event.pull_request.changed_files }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          ANSWER=$(python3 _gh_automations/scripts/docs_only.py --repo "$GITHUB_REPOSITORY" --pr "$PR_NUMBER" --expected "$CHANGED_FILES") || {
+            echo "::warning title=Changed files not read::could not list the changed files of the pull request, so all checks run"
+            ANSWER='docs_only=false'
+          }
+          echo "$ANSWER"
+          echo "$ANSWER" >> "$GITHUB_OUTPUT"

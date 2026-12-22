@@ -192,6 +192,7 @@ Runs build, install, and optionally tests across a configurable matrix of Python
 
 | Job | Description |
 |-----|-------------|
+| `changed_files` | Calls `changed-files.yml`. For a documentation-only pull request, `build_tests` runs on the first version of `python_versions` only. |
 | `build_tests` | Matrix job. Runs `python -m build`, installs the resulting wheel (with extras if specified), optionally runs `pytest`. Saves per-version result as an artifact. |
 
 | Job | Description |
@@ -509,6 +510,7 @@ Tests that use a missing pipeline are **skipped** (via `is_pipeline_available()`
 
 | Job | Description |
 |-----|-------------|
+| `changed_files` | Calls `changed-files.yml`. A documentation-only pull request skips the `ovoscope` job. |
 | `ovoscope` | Installs system deps, installs the package with test extras plus `ovoscope` and `pytest-json-report`, runs a pipeline availability check (fails fast if `require_*` inputs are true and the plugin is absent), executes pytest with `--json-report`, formats the results, and posts the PR comment section. |
 
 ### Steps
@@ -642,6 +644,8 @@ For deploying HTML coverage reports to GitHub Pages, see [`coverage-pages.yml`](
 | `artifact_retention_days` | number | `14` | Days to retain the artifact |
 
 ### Jobs
+
+The `changed_files` job calls `changed-files.yml`. A documentation-only pull request skips the `coverage` job, which has these steps:
 
 | Job step | Description |
 |----------|-------------|
