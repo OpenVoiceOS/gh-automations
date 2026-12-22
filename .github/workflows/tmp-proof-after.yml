@@ -1,0 +1,13 @@
+name: tmp proof after
+on:
+  pull_request:
+    branches: [dev]
+permissions:
+  contents: read
+  pull-requests: write
+jobs:
+  build:
+    uses: ./.github/workflows/build-tests.yml
+    with:
+      python_versions: '["3.12"]'
+      pr_comment: true
