@@ -1,0 +1,25 @@
+name: Self Check
+# This repository's type-check workflow, run against this repository.
+#
+# The job checks real Python and must pass. The count gate in type-check.yml
+# fails a job that has nothing to check, so a green here is a count that was
+# read. The negative cases are in test/test_type_check_file_count.py: a job
+# that must fail would leave a red check on every pull request.
+on:
+  pull_request:
+    branches: [dev]
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths:
+      - '.github/workflows/type-check.yml'
+      - '.github/workflows/coverage.yml'
+      - '.github/workflows/self-check.yml'
+  workflow_dispatch:
+
+jobs:
+  # Must pass: scripts/ holds real Python, so mypy names a file count.
+  type_check_reads_files:
+    uses: ./.github/workflows/type-check.yml
+    with:
+      mypy_args: "scripts --ignore-missing-imports"
+      pr_comment: false
+      fail_on_errors: false
