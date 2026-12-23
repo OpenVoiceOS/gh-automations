@@ -990,7 +990,9 @@ jobs:
 
 ## `repo-health.yml`
 
-Checks that a repo contains the required files (`README`, `LICENSE`, `pyproject.toml`/`setup.py`, `version.py` with valid block markers) and greets first-time contributors.
+Checks that a repo contains the required files (`README`, `LICENSE`, `pyproject.toml`/`setup.py`, `version.py` with valid block markers) and greets first-time contributors. A missing file is only reported.
+
+The job fails when two tracked files or folders differ only in case, such as `locale/en-US` and `locale/en-us`. A filesystem that ignores case (macOS, Windows) keeps one of them, and uv refuses a wheel that contains both. To repair it, compare the two, move every line that only one of them has, and delete the folder that does not have the standard form of the language tag.
 
 **Source:** `.github/workflows/repo-health.yml`
 
@@ -1007,6 +1009,7 @@ Checks that a repo contains the required files (`README`, `LICENSE`, `pyproject.
 - Current version from `version.py`
 - Per-file status: ✅ present / ❌ required and missing / ⚠️ optional and missing
 - Version block marker validation (START/END_VERSION_BLOCK)
+- ❌ for each group of paths that differ only in case
 - First-time contributor greeting (separate `👋 Welcome` section posted in the same PR comment when `author_association` is `FIRST_TIME_CONTRIBUTOR` or `FIRST_TIMER`)
 
 ### Typical usage
