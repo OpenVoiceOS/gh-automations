@@ -1089,7 +1089,6 @@ Follows the canonical 3-phase pattern (`continue-on-error` → format → post �
 | ca-es | ✅ 100% (6/6) |
 | de-de | ⚠️ 83.3% (5/6) |
 </details>
-**Gitlocalize:** ✅ sync script · ✅ translations/ · ✅ sync workflow
 ```
 
 Coverage icons: ✅ ≥95% · ⚠️ 50-94% · ❌ <50%. Non-skill repos: `ℹ️ Not an OVOS skill repo: check skipped.`
