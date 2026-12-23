@@ -849,29 +849,29 @@ jobs:
               print(f"still_failing={'true' if still_failing else 'false'}")
               print(f"notes={json.dumps(notes)}")
 
-          if outcome != "failure":
-              emit(False, [])
-              sys.exit(0)
-
           if not raw_report:
-              # The pilosus step carries continue-on-error: true, so a
-              # failing outcome can still leave outputs.report empty (the
-              # action crashed or exited non-zero for its own reasons before
-              # emitting a report). Nothing here can vouch for that run, so
-              # it stays a hard failure exactly as dev's raw-outcome gate
-              # would have made it, rather than reading "no rows" as "no
-              # violations".
+              # The checker prints a report on every run that it completes. An
+              # empty one means that it stopped early, so nothing here can
+              # vouch for that run and it stays a hard failure.
               emit(True, [])
               sys.exit(0)
 
           try:
               report = json.loads(raw_report)
               items = report.get("items") or []
-          except (json.JSONDecodeError, AttributeError):
+              # With report-format json the checker exits 0 whatever it finds,
+              # so the exit code cannot say that the run is clean. `fails` lists
+              # the forbidden categories that it found, and is null without one.
+              clean = outcome != "failure" and not report["fails"]
+          except (json.JSONDecodeError, AttributeError, KeyError):
               # Can't parse the structured report: stay conservative and keep
               # the original failing verdict rather than silently pass a run
               # this step cannot actually judge.
               emit(True, [])
+              sys.exit(0)
+
+          if clean:
+              emit(False, [])
               sys.exit(0)
 
           # Split into rows the checker marked "Error" (re-judged below) and
