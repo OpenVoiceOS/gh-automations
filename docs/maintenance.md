@@ -27,6 +27,12 @@ The safety rules for workflow files are in [index.md](index.md#for-agents).
 - `publish-alpha.yml`: the `bump_version` job runs only when the pull request is merged, or on `workflow_dispatch`. With `skip_bot_prs: true` (the default), it skips pull requests from `allcontributors[bot]` and `pre-commit-ci[bot]`. Renovate and Dependabot pull requests make an alpha.
 - `publish-stable.yml`: the `bump_version` job skips when `github.actor` is `github-actions[bot]`. This stops a loop when the version commit starts another push event.
 
+## Documentation-only pull requests
+
+`changed-files.yml` tells a workflow if a pull request changes only documentation. `scripts/docs_only.py` decides from the names of the changed files. The next section lists the files that count. `coverage.yml` and `ovoscope.yml` then skip their job. `build-tests.yml` keeps the first version of `python_versions` and drops the others. That one job stays because a deleted README can break the build, and because some suites test the documentation.
+
+Everything runs on other events, on a pull request with any other file, and when the file list cannot be read. GitHub shows a skipped job as skipped, and a branch rule accepts that. The dropped `build_tests` versions show nothing, so a branch rule that requires `build_tests (3.12)` would wait without end. Do not require a single Python version as a status check.
+
 ## Documentation-only merges
 
 The merge of a pull request that changes only documentation publishes nothing. The `changed_files` job of `publish-alpha.yml` reads the names of the changed files from the GitHub API, and `scripts/docs_only.py` answers. With the answer `true`, `bump_version` is skipped. All later jobs need `bump_version`, so there is no version bump, no upload, no release pull request and no Matrix message. The run stays green.

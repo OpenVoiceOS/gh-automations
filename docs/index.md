@@ -54,6 +54,7 @@ A caller that tests a branch of this repo sets both the `@<ref>` in `uses:` and 
 | `publish-stable.yml` | Remove the alpha number on a merge to `master`, tag the release | Every package |
 | `release-preview.yml` | Predict the next version from the PR labels and title | Every package |
 | `build-tests.yml` | Build, install and test the package on each Python version | Every package |
+| `changed-files.yml` | Tell a workflow if a pull request changes only documentation | Other workflows of this repo |
 | `repo-health.yml` | Check the required files and the version block | Every package |
 | `license-check.yml` | Fail on a dependency with a copyleft or unknown license | Every package |
 | `pip-audit.yml` | Report dependencies with known vulnerabilities | Packages |

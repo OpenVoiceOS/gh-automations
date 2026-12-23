@@ -1,0 +1,32 @@
+name: Self Check Changed Files
+# Runs changed-files.yml on a pull request of this repository. The path filter
+# lets in only pull requests that change code, so the answer must be `false`.
+# An empty answer means that the job failed.
+on:
+  pull_request:
+    branches: [dev]
+    paths:
+      - '.github/workflows/changed-files.yml'
+      - '.github/workflows/self-check-changed-files.yml'
+      - 'scripts/docs_only.py'
+
+jobs:
+  changed_files:
+    uses: ./.github/workflows/changed-files.yml
+    permissions:
+      contents: read
+      pull-requests: read
+    with:
+      gh_automations_ref: ${{ github.event.pull_request.head.sha }}
+
+  code_is_not_documentation:
+    needs: changed_files
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - env:
+          DOCS_ONLY: ${{ needs.changed_files.outputs.docs_only }}
+        run: |
+          echo "docs_only is '$DOCS_ONLY'"
+          [ "$DOCS_ONLY" = false ]
