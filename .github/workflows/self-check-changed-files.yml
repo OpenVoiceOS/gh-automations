@@ -21,7 +21,7 @@ jobs:
 
   code_is_not_documentation:
     needs: changed_files
-    if: always()
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
