@@ -28,10 +28,10 @@ jobs:
     secrets: inherit
 ```
 
-Most reusable workflows check out this repo at run time to get `scripts/`. The ref of that checkout comes from the `gh_automations_ref` input, with the default `dev`. Eight workflows have no such input:
+Most reusable workflows check out this repo at run time to get `scripts/`. The ref of that checkout comes from the `gh_automations_ref` input, with the default `dev`. Nine workflows have no such input:
 
 - `publish-alpha.yml`, `publish-stable.yml` and `downstream-check.yml` always check out `dev`.
-- `coverage-pages.yml`, `golden-utterances.yml`, `markdown-check.yml`, `notify-matrix.yml` and `redistribution-guard.yml` do not check out the scripts.
+- `coverage-pages.yml`, `golden-utterances.yml`, `known-misroutes.yml`, `markdown-check.yml`, `notify-matrix.yml` and `redistribution-guard.yml` do not check out the scripts.
 
 A caller that tests a branch of this repo sets both the `@<ref>` in `uses:` and `gh_automations_ref` to that branch.
 
@@ -75,6 +75,7 @@ A caller that tests a branch of this repo sets both the `@<ref>` in `uses:` and 
 | `ovoscope.yml` | Run the ovoscope end-to-end skill tests | Skill repos |
 | `intent-case-tests.yml` | Measure intent-routing accuracy per language from case files | Skill repos |
 | `golden-utterances.yml` | Run the golden-utterance rows of a skill | Skill repos |
+| `known-misroutes.yml` | Check that each known misroute names an open issue | Skill repos |
 | `notify-matrix.yml` | Send a message to the OVOS Matrix room | Release workflows |
 | `coverage-pages.yml` | Deprecated: use `coverage.yml` with `deploy_pages: true` | Legacy callers |
 | `python-support.yml` | Deprecated: use `build-tests.yml` | Legacy callers |
@@ -87,7 +88,7 @@ Pick the workflow by the task:
 
 - A new package: copy the file set from [repo-setup.md](repo-setup.md). Do not write CI steps by hand.
 - A release problem: read `publish-alpha.yml` and `publish-stable.yml` in [release-flow.md](release-flow.md). Never edit `version.py` by hand; the workflows change it.
-- A skill: use `skill-check.yml`, `locale-lint.yml`, `ovoscope.yml` and `golden-utterances.yml`.
+- A skill: use `skill-check.yml`, `locale-lint.yml`, `ovoscope.yml` and `golden-utterances.yml`. A skill with a list of known misroutes also uses `known-misroutes.yml`.
 - A plugin: use `opm-check.yml`. For a TTS plugin, add `tts-intelligibility.yml`.
 
 The inputs that matter most:

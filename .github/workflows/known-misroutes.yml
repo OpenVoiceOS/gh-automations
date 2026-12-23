@@ -1,0 +1,203 @@
+name: Known Misroutes
+# Reusable workflow: keeps the list of known misroutes of a skill honest
+# (test/end2end/known_misroutes.json, written by `ovoscope known-misroutes`).
+#
+# The tests of a skill do not ask GitHub, so a row whose issue is closed
+# passes them. `check` asks GitHub and fails on such a row. `unstable` runs
+# the tests of the unstable rows again: neither result of such a row fails
+# the tests, so nothing else says when it routes right every time.
+#
+# Only `check` gets the token, and it runs no code of the caller.
+# A repository with no list passes, and both jobs do nothing.
+on:
+  workflow_call:
+    inputs:
+      list:
+        type: string
+        default: "test/end2end/known_misroutes.json"
+        description: "Path of the list. The workflow does nothing when the file does not exist."
+      warn_only:
+        type: boolean
+        default: false
+        description: "Report a row whose issue is closed or missing, but do not fail."
+      unstable_runs:
+        type: number
+        default: 5
+        description: >
+          Runs of the tests of the `unstable` rows. A row that routes right in
+          each run is reported, and never fails the job. 0 turns the job off.
+          A list with no unstable row does not start it.
+      install:
+        type: string
+        default: "-e .[test]"
+        description: >
+          Arguments of `uv pip install` for the skill and its test
+          requirements. Used for the unstable rows only.
+      system_deps:
+        type: string
+        default: ""
+        description: "Extra apt packages for the unstable rows, space-separated."
+      ovoscope_floor:
+        type: string
+        default: "1.17.0a1"
+        description: "The ovoscope release floor; the first with `ovoscope known-misroutes` is 1.17.0a1."
+      python_version:
+        type: string
+        default: "3.11"
+      runner:
+        type: string
+        default: "ubuntu-latest"
+      uv_prerelease:
+        type: string
+        default: "allow"
+    outputs:
+      status:
+        description: "`none` (no list), `ok`, `closed` (a row has no open issue) or `unreadable`."
+        value: ${{ jobs.check.outputs.status }}
+      always_right:
+        description: "How many unstable rows routed right in each run."
+        value: ${{ jobs.unstable.outputs.always_right }}
+
+env:
+  UV_SYSTEM_PYTHON: "1"
+  UV_PRERELEASE: ${{ inputs.uv_prerelease }}
+
+jobs:
+  check:
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    outputs:
+      status: ${{ steps.check.outputs.status || steps.list.outputs.status }}
+      unstable: ${{ steps.list.outputs.unstable }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Find the list
+        id: list
+        env:
+          LIST: ${{ inputs.list }}
+        run: |
+          if [ ! -f "$LIST" ]; then
+            echo "::notice title=No known misroutes::$LIST does not exist, so there is nothing to check."
+            echo "status=none" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          # a list that jq cannot read gets its error message from ovoscope
+          UNSTABLE=$(jq '.unstable | length' "$LIST") || UNSTABLE=0
+          echo "unstable=$UNSTABLE" >> "$GITHUB_OUTPUT"
+
+      - name: Setup Python
+        if: ${{ steps.list.outputs.status != 'none' }}
+        uses: actions/setup-python@v7
+        with:
+          python-version: ${{ inputs.python_version }}
+
+      - name: Install ovoscope
+        if: ${{ steps.list.outputs.status != 'none' }}
+        env:
+          OVOSCOPE_FLOOR: ${{ inputs.ovoscope_floor }}
+        run: |
+          pip install uv
+          uv pip install "ovoscope>=$OVOSCOPE_FLOOR"
+
+      - name: Check the issues
+        id: check
+        if: ${{ steps.list.outputs.status != 'none' }}
+        env:
+          LIST: ${{ inputs.list }}
+          WARN_ONLY: ${{ inputs.warn_only }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set +e
+          ovoscope known-misroutes --check-issues "$LIST" 2>&1 | tee "$RUNNER_TEMP/check.log"
+          RC=${PIPESTATUS[0]}
+          set -e
+          case "$RC" in
+            0) STATUS=ok ;;
+            1) STATUS=closed ;;
+            *) STATUS=unreadable ;;
+          esac
+          echo "status=$STATUS" >> "$GITHUB_OUTPUT"
+          LEVEL=error
+          if [ "$STATUS" = closed ] && [ "$WARN_ONLY" = true ]; then LEVEL=warning RC=0; fi
+          # one annotation for each row, "  closed: owner/repo#7: test 'utterance'"
+          sed 's/%/%25/g' "$RUNNER_TEMP/check.log" | sed -nE \
+            -e "s/^  (closed|missing): (.*)/::$LEVEL title=The issue of a known misroute is \1::\2/p" \
+            -e "s/^WARNING: (.*)/::warning title=Issues not checked::\1/p"
+          {
+            echo "## Known misroutes: issues"
+            echo '```'
+            cat "$RUNNER_TEMP/check.log"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          exit "$RC"
+
+  unstable:
+    needs: check
+    if: ${{ !cancelled() && inputs.unstable_runs > 0 && needs.check.outputs.unstable != '' && needs.check.outputs.unstable != '0' }}
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    outputs:
+      always_right: ${{ steps.runs.outputs.always_right }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Setup Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: ${{ inputs.python_version }}
+
+      - name: Install System Dependencies
+        if: ${{ inputs.system_deps != '' }}
+        env:
+          SYSTEM_DEPS: ${{ inputs.system_deps }}
+        run: |
+          read -ra DEPS <<< "$SYSTEM_DEPS"
+          sudo apt-get update -q
+          sudo apt-get install -yq "${DEPS[@]}"
+
+      - name: Install the skill and ovoscope
+        env:
+          INSTALL: ${{ inputs.install }}
+          OVOSCOPE_FLOOR: ${{ inputs.ovoscope_floor }}
+        run: |
+          read -ra ARGS <<< "$INSTALL"
+          pip install uv
+          uv pip install "${ARGS[@]}" "ovoscope>=$OVOSCOPE_FLOOR"
+
+      - name: Run the tests of the unstable rows
+        id: runs
+        env:
+          LIST: ${{ inputs.list }}
+          RUNS: ${{ inputs.unstable_runs }}
+        run: |
+          mapfile -t TESTS < <(jq -r '.unstable[].test' "$LIST" | sort -u)
+          for ((RUN = 1; RUN <= RUNS; RUN++)); do
+            # the session must not be gated: only the outcome of each row counts
+            python -m pytest "${TESTS[@]}" -q --rootdir=. \
+              -o ovoscope_known_misroutes= -o ovoscope_min_routing_rate=0 \
+              "--ovoscope-routing-outcomes=$RUNNER_TEMP/outcomes-$RUN.json"
+          done
+          # each file has [test, utterance, right] for each request of a run
+          jq -s '.' "$RUNNER_TEMP"/outcomes-*.json > "$RUNNER_TEMP/runs.json"
+          jq -r --slurpfile runs "$RUNNER_TEMP/runs.json" '
+            .unstable[] | [.test, .utterance, true] as $right
+            | select(all($runs[0][]; any(.[]; . == $right)))
+            | "\(.issue): \(.test) \(.utterance)"' "$LIST" > "$RUNNER_TEMP/right.txt"
+          echo "always_right=$(wc -l < "$RUNNER_TEMP/right.txt")" >> "$GITHUB_OUTPUT"
+          sed -e 's/%/%25/g' -e "s/^/::notice title=An unstable row routed right in $RUNS of $RUNS runs::/" "$RUNNER_TEMP/right.txt"
+          {
+            echo "## Known misroutes: unstable rows"
+            echo "$(wc -l < "$RUNNER_TEMP/right.txt") of $(jq '.unstable | length' "$LIST") unstable rows routed right in each of $RUNS runs. Write the list again to remove them."
+            echo '```'
+            cat "$RUNNER_TEMP/right.txt"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
