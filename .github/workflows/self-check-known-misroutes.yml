@@ -33,6 +33,7 @@ jobs:
   results:
     needs: [closed_issue, no_list]
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
       - name: Compare the outputs
         env:
