@@ -196,7 +196,7 @@ Runs build, install, and optionally tests across a configurable matrix of Python
 
 | Job | Description |
 |-----|-------------|
-| `post_build_report` | Runs after the matrix, only on PR events with `pr_comment: true`. Downloads all result artifacts, runs the channel compatibility check, formats and posts the `section:build` PR comment. |
+| `post_build_report` | Runs after the matrix, only on PR events with `pr_comment: true`. It also runs when a build fails, but not when the run is cancelled. Downloads all result artifacts, runs the channel compatibility check, formats and posts the `section:build` PR comment. |
 
 ### Channel compatibility check
 
