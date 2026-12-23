@@ -31,8 +31,9 @@ on:
         default: ""
         description: >
           Path of a custom integration in the repository, for example
-          'custom_components/hivemind'. Home Assistant loads it. The name of the
-          folder is the domain.
+          'custom_components/hivemind'. Home Assistant can then set it up: a
+          test adds it through its config flow. The name of the folder is the
+          domain.
       system_deps:
         type: string
         default: ""
@@ -41,6 +42,13 @@ on:
         type: string
         default: ".[test]"
         description: "Arguments of `uv pip install`, for example '.[test]' or '-r requirements_test.txt'. Empty installs only pytest."
+      pre_test_command:
+        type: string
+        default: ""
+        description: >
+          Command run after the package is installed and before pytest, in the
+          repository root. For example, it starts a server that Home Assistant
+          connects to.
       test_path:
         type: string
         default: "tests/home_assistant"
@@ -108,9 +116,11 @@ jobs:
           TESTBED_CONTROL: http://127.0.0.1:8099
           TEST_PATH: ${{ inputs.test_path }}
         run: |
+          # in this step, so that an export in it reaches pytest
+          ${{ inputs.pre_test_command }}
           # shellcheck disable=SC2086
           python -m pytest -v $TEST_PATH
 
       - name: Log of Home Assistant
-        if: ${{ failure() }}
+        if: ${{ failure() || cancelled() }}  # a job that reaches its time limit is cancelled
         run: docker logs --tail 200 ha-testbed
