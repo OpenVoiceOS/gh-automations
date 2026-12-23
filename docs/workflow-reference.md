@@ -1673,6 +1673,37 @@ Checks that the required docs files exist at the repo root, and optionally runs 
 | `pr_comment` | boolean | `true` | Post a 📚 Docs section in the shared OVOS PR Checks comment. Only runs when the workflow is triggered by a pull_request event. |
 <!-- /inputs -->
 
+## `home-assistant-e2e.yml`
+
+Runs the tests of `test_path` against a real Home Assistant with fake MQTT devices, in the container [ha-testbed](https://github.com/OpenVoiceOS/ha-testbed). The tests get the addresses in `TESTBED_HA` and `TESTBED_CONTROL`. They ask the control address for a token and for the commands that a device received. The container uses the network of the runner, so Home Assistant reaches a server that a test starts on `127.0.0.1`. The ports 8123, 1883 and 8099 belong to the container.
+
+### Usage
+
+```yaml
+jobs:
+  home_assistant:
+    uses: OpenVoiceOS/gh-automations/.github/workflows/home-assistant-e2e.yml@dev
+    with:
+      test_path: tests/home_assistant
+```
+
+### Inputs
+
+<!-- inputs:home-assistant-e2e.yml -->
+| Input | Type | Default | Description |
+|---|---|---|---|
+| `runner` | string | `ubuntu-latest` | Runner label (amd64) |
+| `python_version` | string | `3.13` | Python version of the tests |
+| `uv_prerelease` | string | `allow` | uv prerelease resolution mode (allow \| if-necessary \| explicit \| disallow) |
+| `image` | string | `ghcr.io/openvoiceos/ha-testbed:latest` | The container. The tag is the version of Home Assistant, or `latest`. |
+| `custom_component` | string | `""` | Path of a custom integration in the repository, for example 'custom_components/hivemind'. Home Assistant can then set it up: a test adds it through its config flow. The name of the folder is the domain. |
+| `system_deps` | string | `""` | Extra apt packages to install before the tests (space-separated) |
+| `install_extras` | string | `.[test]` | Arguments of `uv pip install`, for example '.[test]' or '-r requirements_test.txt'. Empty installs only pytest. |
+| `pre_test_command` | string | `""` | Command run after the package is installed and before pytest, in the repository root. For example, it starts a server that Home Assistant connects to. |
+| `test_path` | string | `tests/home_assistant` | Path passed to pytest |
+| `timeout_minutes` | number | `15` | Ceiling for the whole job |
+<!-- /inputs -->
+
 ## `intent-case-tests.yml`
 
 Measures intent-routing accuracy with the ovoscope intent-case files (`cases/<lang>/*.intent.test`). It runs one matrix job for each language in `langs`. Use `ovoscope.yml` for the general end-to-end suite.

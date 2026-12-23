@@ -1,0 +1,126 @@
+name: Home Assistant E2E
+# Reusable workflow for end-to-end tests against a real Home Assistant.
+#
+# Starts ghcr.io/openvoiceos/ha-testbed (Home Assistant, an MQTT broker and fake
+# devices), installs the package, and runs pytest. The container uses the network
+# of the runner: the tests reach it on 127.0.0.1, and Home Assistant reaches a
+# server that a test starts. The devices, the ports and the control requests are
+# in https://github.com/OpenVoiceOS/ha-testbed.
+#
+on:
+  workflow_call:
+    inputs:
+      runner:
+        type: string
+        default: "ubuntu-latest"
+        description: "Runner label (amd64)"
+      python_version:
+        type: string
+        default: "3.13"
+        description: "Python version of the tests"
+      uv_prerelease:
+        type: string
+        default: "allow"
+        description: "uv prerelease resolution mode (allow | if-necessary | explicit | disallow)"
+      image:
+        type: string
+        default: "ghcr.io/openvoiceos/ha-testbed:latest"
+        description: "The container. The tag is the version of Home Assistant, or `latest`."
+      custom_component:
+        type: string
+        default: ""
+        description: >
+          Path of a custom integration in the repository, for example
+          'custom_components/hivemind'. Home Assistant can then set it up: a
+          test adds it through its config flow. The name of the folder is the
+          domain.
+      system_deps:
+        type: string
+        default: ""
+        description: "Extra apt packages to install before the tests (space-separated)"
+      install_extras:
+        type: string
+        default: ".[test]"
+        description: "Arguments of `uv pip install`, for example '.[test]' or '-r requirements_test.txt'. Empty installs only pytest."
+      pre_test_command:
+        type: string
+        default: ""
+        description: >
+          Command run after the package is installed and before pytest, in the
+          repository root. For example, it starts a server that Home Assistant
+          connects to.
+      test_path:
+        type: string
+        default: "tests/home_assistant"
+        description: "Path passed to pytest"
+      timeout_minutes:
+        type: number
+        default: 15
+        description: "Ceiling for the whole job"
+
+env:
+  UV_SYSTEM_PYTHON: "1"
+  UV_PRERELEASE: ${{ inputs.uv_prerelease }}
+
+jobs:
+  home_assistant_e2e:
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: ${{ inputs.timeout_minutes }}
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Start Home Assistant
+        env:
+          IMAGE: ${{ inputs.image }}
+          COMPONENT: ${{ inputs.custom_component }}
+        run: |
+          mount=()
+          if [ -n "$COMPONENT" ]; then
+            test -f "$COMPONENT/manifest.json" || { echo "::error::$COMPONENT has no manifest.json"; exit 1; }
+            mount=(-v "$PWD/$COMPONENT:/testbed/config/custom_components/$(basename "$COMPONENT"):ro")
+          fi
+          docker run -d --name ha-testbed --network host "${mount[@]}" "$IMAGE"
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: ${{ inputs.python_version }}
+
+      - name: Install
+        env:
+          SYSTEM_DEPS: ${{ inputs.system_deps }}
+          EXTRAS: ${{ inputs.install_extras }}
+        run: |
+          if [ -n "$SYSTEM_DEPS" ]; then
+            sudo apt-get update -q
+            # shellcheck disable=SC2086
+            sudo apt-get install -yq $SYSTEM_DEPS
+          fi
+          pip install uv
+          # shellcheck disable=SC2086
+          uv pip install pytest $EXTRAS
+
+      - name: Wait for the devices
+        run: |
+          for _ in $(seq 60); do
+            curl -sf --max-time 5 http://127.0.0.1:8099/ready && exit 0
+            sleep 1
+          done
+          echo "::error::Home Assistant did not show the devices in 60 seconds"
+          exit 1
+
+      - name: Test
+        env:
+          TESTBED_HA: http://127.0.0.1:8123
+          TESTBED_CONTROL: http://127.0.0.1:8099
+          TEST_PATH: ${{ inputs.test_path }}
+        run: |
+          # in this step, so that an export in it reaches pytest
+          ${{ inputs.pre_test_command }}
+          # shellcheck disable=SC2086
+          python -m pytest -v $TEST_PATH
+
+      - name: Log of Home Assistant
+        if: ${{ failure() || cancelled() }}  # a job that reaches its time limit is cancelled
+        run: docker logs --tail 200 ha-testbed

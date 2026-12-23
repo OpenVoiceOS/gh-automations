@@ -32,6 +32,7 @@ TEST_RUNNING = {
     # whichever job happened to come first (T-4388).
     "build-tests.yml": "build_tests",
     "tts-intelligibility.yml": "tts_intelligibility",
+    "home-assistant-e2e.yml": "home_assistant_e2e",
 }
 
 
