@@ -197,10 +197,39 @@ def test_a_genuine_gpl_row_outside_error_still_fails_regardless_of_error_rows(tm
     assert still_failing is True, notes
 
 
-def test_success_outcome_short_circuits_without_reading_any_row(tmp_path):
-    still_failing, notes = run_step(tmp_path, None, {}, outcome="success")
-    assert still_failing is False, notes
-    assert notes == [], notes
+def checker_report(*rows: tuple[str, str, str, str]) -> dict:
+    """A report as pip-license-checker 0.50.0 prints it with fails-only: `fails`
+    holds the failing categories, and is null when there are none."""
+    types = [row[3] for row in rows]
+    return {"headers": {"items": ["Dependency", "License Name", "License Type", "Misc"],
+                        "totals": ["License Type", "Found"]},
+            "items": [{"dependency": {"name": name, "version": version},
+                       "license": {"name": licence, "type": kind}, "misc": None}
+                      for name, version, licence, kind in rows],
+            "totals": {kind: types.count(kind) for kind in types},
+            "fails": sorted(set(types)) or None}
+
+
+def test_a_listed_violation_fails_although_the_checker_exits_0(tmp_path):
+    """The checker exits 0 with report-format json whatever it finds."""
+    report = checker_report(("pylint", "3.0.0", "GPL-2.0-or-later", "StrongCopyleft"))
+    assert run_step(tmp_path, report, {}, outcome="success") == (True, [])
+
+
+def test_no_listed_violation_passes(tmp_path):
+    assert run_step(tmp_path, checker_report(), {}, outcome="success") == (False, [])
+
+
+def test_an_error_row_is_judged_again_although_the_checker_exits_0(tmp_path):
+    report = checker_report(("pyyaml", "6.0.2", "Error", "Error"))
+    failing, notes = run_step(tmp_path, report, {"pyyaml-6.0.2": "License: MIT\n"},
+                              outcome="success")
+    assert not failing
+    assert "MIT" in notes[0]
+
+
+def test_an_empty_report_is_never_a_pass(tmp_path):
+    assert run_step(tmp_path, None, {}, outcome="success") == (True, [])
 
 
 def test_every_value_is_classified_mit_then_gpl_expression(tmp_path):

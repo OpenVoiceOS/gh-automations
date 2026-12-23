@@ -29,9 +29,31 @@ The safety rules for workflow files are in [index.md](index.md#for-agents).
 
 ## Documentation-only pull requests
 
-`changed-files.yml` tells a workflow if a pull request changes only documentation. `scripts/docs_only.py` decides from the names of the changed files and holds the list of files that count. `coverage.yml` and `ovoscope.yml` then skip their job. `build-tests.yml` keeps the first version of `python_versions` and drops the others. That one job stays because a deleted README can break the build, and because some suites test the documentation.
+`changed-files.yml` tells a workflow if a pull request changes only documentation. `scripts/docs_only.py` decides from the names of the changed files. The next section lists the files that count. `coverage.yml` and `ovoscope.yml` then skip their job. `build-tests.yml` keeps the first version of `python_versions` and drops the others. That one job stays because a deleted README can break the build, and because some suites test the documentation.
 
 Everything runs on other events, on a pull request with any other file, and when the file list cannot be read. GitHub shows a skipped job as skipped, and a branch rule accepts that. The dropped `build_tests` versions show nothing, so a branch rule that requires `build_tests (3.12)` would wait without end. Do not require a single Python version as a status check.
+
+## Documentation-only merges
+
+The merge of a pull request that changes only documentation publishes nothing. The `changed_files` job of `publish-alpha.yml` reads the names of the changed files from the GitHub API, and `scripts/docs_only.py` answers. With the answer `true`, `bump_version` is skipped. All later jobs need `bump_version`, so there is no version bump, no upload, no release pull request and no Matrix message. The run stays green.
+
+These files are documentation:
+
+- `README`, `README.rst` and `README.txt` in the root.
+- Each `*.md` file in the root, but not the changelog and not a licence text (`CHANGELOG*`, `LICENSE*`, `LICENCE*`, `COPYING*`, `NOTICE*`). A licence is a part of the package.
+- In `docs/` and its subfolders: `.md`, `.rst`, `.png`, `.svg`, `.jpg`, `.jpeg`, `.gif` and `.webp`.
+
+Each other file makes an alpha. `docs/` can also hold `requirements.txt`, `conf.py`, build settings and generated data, so its other extensions are not on the list. A `README.md` inside a package folder can be package data, so it is not on the list. Add an extension only when no build and no program reads such a file.
+
+A deleted file counts as a changed file does. A rename counts with the old name and the new name. The answer is `false`, and the merge makes an alpha, when the list is empty or when its length is not the number of files in the event (GitHub lists 3000 files at most). When the API call fails, the log has a warning and the merge makes an alpha. The title, the labels and the branch have no effect.
+
+The skipped text goes to PyPI with the next alpha. These are the effects on that alpha:
+
+- After a merge, the bump comes from the labels of that pull request only. A skipped merge adds nothing.
+- A `workflow_dispatch` run always publishes. It counts the labels of all merges since the last alpha, so a skipped pull request with the title `feat:` or `fix:` raises the bump. Use the title `docs:`.
+- The generated changelog and the GitHub release notes list the skipped pull request in the next version.
+
+A caller with its own job after `publish_alpha` must test `needs.publish_alpha.outputs.version != ''`. The called workflow ends with `success` when it publishes nothing.
 
 ## Release-trigger rollout
 

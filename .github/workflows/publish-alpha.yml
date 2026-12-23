@@ -86,16 +86,57 @@ on:
         description: Changelog Contents
         value: ${{jobs.update_changelog.outputs.changelog}}
 jobs:
+  changed_files:
+    # A merge that changes only documentation makes no alpha (docs/maintenance.md). This job reads
+    # the names of the changed files and nothing else of the pull request. When it fails, the merge
+    # makes an alpha.
+    if: github.event.pull_request.merged == true
+    runs-on: ${{inputs.runner}}
+    timeout-minutes: 10
+    continue-on-error: true
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      docs_only: ${{ steps.decide.outputs.docs_only }}
+    steps:
+      - name: Checkout Scripts Repo
+        uses: actions/checkout@v7
+        with:
+          path: action/github/
+          repository: OpenVoiceOS/gh-automations
+          ref: dev
+          persist-credentials: false
+      - name: Look for a file that is not documentation
+        id: decide
+        env:
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          CHANGED_FILES: ${{ github.event.pull_request.changed_files }}
+          SCRIPTS: ${{ github.workspace }}/action/github/scripts
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          ANSWER=$(python3 "$SCRIPTS/docs_only.py" --repo "$GITHUB_REPOSITORY" --pr "$PR_NUMBER" --expected "$CHANGED_FILES") || {
+            echo "::warning title=Changed files not read::could not list the changed files of the pull request, so the merge makes an alpha"
+            ANSWER='docs_only=false'
+          }
+          echo "$ANSWER" >> "$GITHUB_OUTPUT"
+          if [ "$ANSWER" = 'docs_only=true' ]; then
+            echo "::notice title=No alpha::the pull request changes only documentation"
+          fi
+
   bump_version:
+    needs: changed_files
     # Run when a PR is merged OR on manual dispatch.
     # Skip PRs opened by maintenance bots that don't change runtime code (when skip_bot_prs: true).
     # Dependency-update bots (renovate, dependabot) are intentionally NOT skipped — dep updates
     # should produce a new alpha release.
     # The release-trigger rollout changes only the caller's workflow file, so its branch makes no
     # alpha. The head repo test keeps a fork from using that branch name (docs/maintenance.md).
+    # !cancelled(): changed_files is skipped on workflow_dispatch and must not stop this job.
     if: |
-      (
+      !cancelled() && ((
         github.event.pull_request.merged == true &&
+        needs.changed_files.outputs.docs_only != 'true' &&
         !(
           github.event.pull_request.head.repo.full_name == github.repository &&
           github.event.pull_request.head.ref == 'ci/release-on-fork-merge'
@@ -108,7 +149,7 @@ jobs:
           )
         )
       ) ||
-      github.event_name == 'workflow_dispatch'
+      github.event_name == 'workflow_dispatch')
     runs-on: ${{inputs.runner}}
     timeout-minutes: 30
     outputs:
@@ -233,7 +274,7 @@ jobs:
     needs: bump_version
     runs-on: ${{inputs.runner}}
     timeout-minutes: 30
-    if: ${{ inputs.update_changelog && needs.bump_version.result == 'success' }}
+    if: ${{ !cancelled() && inputs.update_changelog && needs.bump_version.result == 'success' }}
     outputs:
       changelog: ${{ steps.changelog.outputs.changelog }}
       # the changelog commit, or the bump commit when there was nothing to commit

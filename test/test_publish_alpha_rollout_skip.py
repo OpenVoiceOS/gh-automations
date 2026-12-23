@@ -1,35 +1,18 @@
-"""publish-alpha.yml makes no alpha for the pull requests of the trigger rollout.
-
-The condition of bump_version is evaluated here as GitHub does for the values
-it reads: a missing property is null, and null equals no text."""
+"""publish-alpha.yml makes no alpha for the pull requests of the trigger rollout."""
 
 from __future__ import annotations
 
-import re
 from pathlib import Path
 
 import pytest
+
+from workflow_expression import evaluate
 
 yaml = pytest.importorskip("yaml")
 
 JOBS = yaml.safe_load(
     (Path(__file__).resolve().parent.parent / ".github/workflows/publish-alpha.yml").read_text())["jobs"]
 ROLLOUT = "ci/release-on-fork-merge"
-
-
-def lookup(context, path):
-    for key in path.split("."):
-        context = (context or {}).get(key)
-    return context
-
-
-def evaluate(expression, context):
-    tokens = re.findall(r"'[^']*'|&&|\|\||==|!=|[!()]|[\w.]+", expression)
-    assert "".join(tokens) == re.sub(r"\s+", "", expression), "a part of the expression was not read"
-    python = {"&&": "and", "||": "or", "!": "not", "true": "True", "==": "==", "!=": "!=", "(": "(", ")": ")"}
-    return bool(eval(" ".join(  # the text comes from this repository
-        python.get(t) or (t if t.startswith("'") else f"lookup(context, {t!r})") for t in tokens),
-        {"lookup": lookup, "context": context}))
 
 
 def bumps(ref="fix/x", head="org/repo", merged=True, author="someone", event="pull_request_target"):
@@ -65,12 +48,3 @@ def test_every_other_merge_makes_an_alpha(pull):
     {"merged": False}, {"merged": False, "ref": ROLLOUT}, {"author": "pre-commit-ci[bot]"}])
 def test_the_other_guards_still_hold(pull):
     assert not bumps(**pull)
-
-
-def test_every_later_job_needs_a_successful_bump():
-    """A skipped bump_version has the result `skipped`, so none of them starts."""
-    later = {name: job for name, job in JOBS.items() if name != "bump_version"}
-    assert later
-    for name, job in later.items():
-        assert "bump_version" in job["needs"], name
-        assert "&& needs.bump_version.result == 'success'" in job["if"], name

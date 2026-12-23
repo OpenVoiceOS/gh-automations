@@ -51,6 +51,8 @@ Labels are assigned automatically by `conventional-label.yaml` using `bcoe/conve
 
 A `workflow_dispatch` run has no pull request. It takes the labels of every pull request that merged to `dev` since the last alpha bump, and the highest bump applies. With no such pull request, only the alpha number goes up. `scripts/unreleased_prs.py` reads the labels.
 
+The merge of a pull request that changes only documentation makes no alpha, whatever its title is. [maintenance.md](maintenance.md#documentation-only-merges) lists the files that count as documentation.
+
 If the current version is already stable (alpha = 0), an unlabelled bump first increments `BUILD`:
 `1.2.3` → `1.2.4a1` (implemented at `update_version.py:50-52`).
 
@@ -69,6 +71,9 @@ release_workflow.yml  (per-repo)
     ├─► publish_alpha job
     │   if: merged == true || workflow_dispatch
     │       └─► publish-alpha.yml@dev  (gh-automations)
+    │               │
+    │               ├─ [changed_files job]
+    │               │   Only documentation changed → all jobs below are skipped
     │               │
     │               ├─ [bump_version job]
     │               │   Checkout repo + gh-automations scripts
