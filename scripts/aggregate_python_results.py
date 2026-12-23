@@ -6,7 +6,7 @@ Reads a directory of result files (one per Python version and mode) and produces
 a Markdown table for the PR comment.
 
 Expected result files:
-    results/3.8-regular.txt  -> "success", "failure", or "opm_failure"
+    results/3.11-regular.txt  -> "success", "failure", or "opm_failure"
     results/3.11-editable.txt -> "success", "failure", or "opm_failure"
 
 Usage:
@@ -29,7 +29,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--results-dir", required=True, help="Directory containing result files")
     parser.add_argument("--output", required=True, help="Path to write the Markdown report")
-    parser.add_argument("--versions", default="3.10,3.11,3.12,3.13,3.14", help="Comma-separated list of expected versions")
+    parser.add_argument("--versions", default="3.11,3.12,3.13,3.14", help="Comma-separated list of expected versions")
     parser.add_argument("--modes", default="regular,editable", help="Comma-separated list of expected modes")
     parser.add_argument("--version", default="0.0.0", help="Predicted next version string")
     args = parser.parse_args()
@@ -67,7 +67,7 @@ def main():
     lines.append("🐍 **Python Support Matrix**")
     lines.append("")
     
-    # Table header: | Mode | 3.8 | 3.9 | 3.10 | 3.11 | 3.12 |
+    # Table header: | Mode | 3.11 | 3.12 | 3.13 | 3.14 |
     header = "| Mode | " + " | ".join(expected_versions) + " |"
     lines.append(header)
     

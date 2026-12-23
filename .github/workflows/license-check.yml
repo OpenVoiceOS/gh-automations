@@ -36,9 +36,11 @@ on:
       runner:
         type: string
         default: "ubuntu-latest"
+        description: "Runner label"
       python_version:
         type: string
         default: "3.14"
+        description: "Python version"
       install_extras:
         type: string
         default: ""
@@ -82,6 +84,24 @@ on:
         description: >
           Post a section in the shared 'OVOS PR Checks' comment on the PR.
           Only runs when the workflow is triggered by a pull_request event.
+      deny_no_metadata:
+        type: string
+        default: ""
+        description: >
+          Comma-separated package names that ship no licence metadata but
+          whose PyPI history a maintainer has read and confirmed carries a
+          forbidden licence. Such a package fails the hard check instead of
+          being excluded as a WARN, without editing this shared workflow.
+      wheel_licences:
+        type: string
+        default: "warn"
+        description: >
+          Check that the License-Expression and License-File of the built
+          wheel list the licence files and the large data folders that the
+          wheel ships (scripts/check_wheel_licences.py). "fail" fails the job,
+          "warn" reports only, "off" skips the job. Exceptions go in the
+          caller's pyproject.toml, [tool.wheel-licence-check.allow], one path
+          with a reason each.
 
 # uv installs into the setup-python interpreter (no venv on the runner)
 env:
@@ -115,20 +135,37 @@ jobs:
         run: pip install uv
 
       - name: Install Build Tools
-        run: uv pip install build wheel pip-licenses
+        # pip-licenses is a CI-only tool, never a shipped dependency, so its
+        # own prerelease line is irrelevant to the audited closure. Installed
+        # under the job's UV_PRERELEASE=allow, the resolver picks up
+        # pip-licenses 6.0.0b11, whose console script cannot import its own
+        # package ("No module named 'piplicenses'") — 5.5.5 (stable) works
+        # (T-3941). Pinning the CLI flag here overrides the job-wide env var
+        # for this one install; build and wheel keep the ambient default.
+        run: |
+          uv pip install build wheel
+          uv pip install --prerelease=disallow pip-licenses
 
       - name: Install System Dependencies
+        # The value reaches the shell through env, never as text substituted
+        # into the script: a caller package list with a quote or a parenthesis
+        # in it would otherwise be a bash syntax error. Unquoted expansion
+        # keeps the word splitting the apt-get argument list needs.
+        env:
+          SYSTEM_DEPS: ${{ inputs.system_deps }}
         run: |
           sudo apt-get update -q
-          sudo apt-get install -yq python3-dev libssl-dev ${{ inputs.system_deps }}
+          sudo apt-get install -yq python3-dev libssl-dev $SYSTEM_DEPS
 
       - name: Install package
+        env:
+          INSTALL_EXTRAS: ${{ inputs.install_extras }}
         run: |
           # install_extras accepts several caller spellings ("dev", "[dev]",
           # ".[dev]", or raw pip args like "-r reqs.txt"). Callers cannot
           # tell which single form a given reusable workflow expects, and a
           # wrong guess used to abort the job before any check ever ran.
-          RAW="${{ inputs.install_extras }}"
+          RAW="$INSTALL_EXTRAS"
           if [ -z "$RAW" ]; then
             NORMALIZED="."
           elif [[ "$RAW" == -* || "$RAW" == */* || "$RAW" == .* ]]; then
@@ -138,10 +175,34 @@ jobs:
           else
             NORMALIZED=".[$RAW]"
           fi
-          uv pip install $NORMALIZED
+          # The torch wheel PyPI serves on Linux x86_64 pins the NVIDIA CUDA
+          # runtime wheels (nvidia-*, cuda-toolkit). They are proprietary and
+          # carry no licence metadata, so every torch caller failed here on
+          # sixteen packages it never ships: they are the GPU host's own
+          # runtime, and the same requirement resolves without them on every
+          # other platform. The CPU index carries the torch family only, so
+          # this audits the platform-neutral closure. A package that names an
+          # nvidia-* wheel itself still gets it from PyPI and still fails
+          # (T-2791). The CPU index also carries old copies of common
+          # packages (requests, numpy), so uv must pick the best version
+          # across both indexes: the +cpu local version wins for torch, PyPI
+          # wins for everything newer there.
+          uv pip install $NORMALIZED \
+            --extra-index-url https://download.pytorch.org/whl/cpu \
+            --index-strategy unsafe-best-match
 
       - name: Collect transitive dependencies
-        run: uv pip freeze > requirements-all.txt
+        run: |
+          uv pip freeze > requirements-all.txt
+          if grep -qE '^torch==.*\+cpu' requirements-all.txt; then
+            echo "torch resolved from the CPU index: the NVIDIA CUDA runtime wheels are not in this audit (T-2791)"
+            printf '> torch resolved from the CPU index; the NVIDIA CUDA runtime wheels are not part of this audit.\n\n' >> "$GITHUB_STEP_SUMMARY"
+          fi
+          # The checker reads each licence from PyPI by name and version. A
+          # PEP 440 local version label (torch==2.14.0+cpu) names a build
+          # PyPI does not list, and the lookup read "Error". The label never
+          # changes the licence, so it is dropped for the lookup.
+          sed -i -E 's/^([^=]+==[^+[:space:]]+)\+[A-Za-z0-9.]+/\1/' requirements-all.txt
 
       - name: Detect combined-license packages safe by component
         id: combined
@@ -247,23 +308,312 @@ jobs:
                       name_re = re.escape(canonical).replace(r"\-", "[-_.]")
                       safe_names.append(rf"(?i:^{name_re}([=<>!~ @;].*)?$)")
 
+          # PEP 639 packages. A distribution that declares its license only as a
+          # `License-Expression` (no legacy `License` field, no license
+          # classifier) reads as category "Error" in the checker, which does not
+          # parse the expression. build, packaging, wheel, urllib3 and zipp all
+          # do this, so every repo that pulls them in went red for a permissive
+          # license. Read the expression from the installed metadata and exclude
+          # the package only when EVERY license identifier in it is on the
+          # permissive SPDX list below. An expression with any other identifier
+          # (GPL, LGPL, MPL, an unknown id, a LicenseRef) is left to the checker,
+          # so no election between licence options is made here.
+          from importlib.metadata import distributions
+          PERMISSIVE_SPDX = {
+              "0BSD", "APACHE-2.0", "BSD-1-CLAUSE", "BSD-2-CLAUSE", "BSD-3-CLAUSE",
+              "BSD-3-CLAUSE-CLEAR", "CC0-1.0", "HPND", "ISC", "MIT", "MIT-0",
+              "MIT-CMU", "PSF-2.0", "PYTHON-2.0", "UNLICENSE", "ZLIB",
+          }
+          seen = set()
+          for dist in distributions():
+              name = dist.metadata.get("Name") or ""
+              expression = (dist.metadata.get("License-Expression") or "").strip()
+              if not name or not expression:
+                  continue
+              ids = re.findall(r"[A-Za-z0-9.+-]+", expression)
+              ids = [i for i in ids if i.upper() not in ("AND", "OR", "WITH")]
+              if not ids or not all(i.upper() in PERMISSIVE_SPDX for i in ids):
+                  continue
+              canonical = re.sub(r'[-_.]+', '-', name).lower()
+              if canonical in seen:
+                  continue
+              seen.add(canonical)
+              name_re = re.escape(canonical).replace(r"\-", "[-_.]")
+              safe_names.append(rf"(?i:^{name_re}([=<>!~ @;].*)?$)")
+
           print(f"regex={'|'.join(safe_names)}")
+          PYEOF
+
+      - name: Detect packages with no licence metadata
+        id: no_metadata
+        # A distribution can carry no `License` field, no `License-Expression`
+        # and no `License ::` classifier at all (T-2477): a resolver picking up
+        # a fresh prerelease before its licence metadata lands, e.g. tokenizers
+        # 1.0.0rc2 on PyPI. pilosus reads that as category "Error" and
+        # FAIL_LICENSES includes "Error" by default, so a dependency drift
+        # nobody in the caller repo touched turns the job red.
+        #
+        # "No licence metadata at all" is not "an unreadable/forbidden
+        # licence": there is nothing to read, so the caller cannot judge it.
+        # Exclude such a package from the hard failure (this repo's WARN
+        # section below reports it by name and version) unless it is named in
+        # DENY_NO_METADATA — reserved for a package a maintainer has read the
+        # source of and confirmed ships a forbidden licence despite the gap in
+        # its PyPI metadata. A package with any licence metadata, forbidden or
+        # not, is left untouched and still fails as before.
+        env:
+          FAIL_LICENSES: ${{ inputs.fail_licenses }}
+          EXCLUDE_LICENSES: ${{ inputs.exclude_licenses }}
+          DENY_NO_METADATA_INPUT: ${{ inputs.deny_no_metadata }}
+        run: |
+          python3 <<'PYEOF' >> "$GITHUB_OUTPUT"
+          import json
+          import os
+          import re
+          import subprocess
+          import urllib.request
+          from importlib.metadata import distributions
+
+          from packaging.version import InvalidVersion, Version
+
+          def _released_licence(name: str) -> dict | None:
+              """Look up the newest release (of the ten most recent) that
+              carries licence metadata on PyPI.
+
+              Returns a dict with a "status" of "found" or "unavailable" (the
+              lookup itself failed, e.g. network or parse error) or "none"
+              (every inspected release truly lacks licence metadata).
+              """
+              try:
+                  req = urllib.request.Request(
+                      f"https://pypi.org/pypi/{name}/json",
+                      headers={"User-Agent": "gh-automations-license-check"},
+                  )
+                  with urllib.request.urlopen(req, timeout=10) as r:
+                      project = json.load(r)
+              except Exception:
+                  return {"status": "unavailable"}
+
+              releases = project.get("releases", {}) or {}
+              parsed = []
+              for version_str, files in releases.items():
+                  if not files:
+                      continue  # yanked/empty releases publish no artifacts
+                  try:
+                      parsed.append((Version(version_str), version_str))
+                  except InvalidVersion:
+                      continue
+              parsed.sort(key=lambda v: v[0], reverse=True)
+
+              lookup_failed = False
+              for _, version_str in parsed[:10]:
+                  try:
+                      req = urllib.request.Request(
+                          f"https://pypi.org/pypi/{name}/{version_str}/json",
+                          headers={"User-Agent": "gh-automations-license-check"},
+                      )
+                      with urllib.request.urlopen(req, timeout=10) as r:
+                          data = json.load(r)
+                  except Exception:
+                      lookup_failed = True
+                      continue
+                  info = data.get("info", {}) or {}
+                  lic = (info.get("license") or "").strip()
+                  if lic.upper() == "UNKNOWN":
+                      lic = ""
+                  lic_expression = (info.get("license_expression") or "").strip()
+                  lic_classifiers = [
+                      c for c in info.get("classifiers", []) if c.startswith("License ::")]
+                  values = [v for v in (lic, lic_expression, *lic_classifiers) if v]
+                  if values:
+                      return {
+                          "status": "found",
+                          "version": version_str,
+                          "license": values[0],
+                          "values": values,
+                      }
+
+              return {"status": "unavailable" if lookup_failed else "none"}
+
+          # A failure here (pip-licenses missing from PATH, a non-zero exit,
+          # unparsable JSON) used to be swallowed by a bare
+          # `except Exception: packages = []`, so the scan silently reported
+          # zero candidates and the job reported success with
+          # NO_METADATA_WARNINGS: [] even while a package like
+          # tokenizers==1.0.0rc2 genuinely had no licence metadata (T-3910).
+          # The failure is now surfaced (command, return code, stderr) and a
+          # scan_status output distinguishes "the scan ran and found nothing"
+          # from "the scan could not run", and importlib.metadata is used as
+          # a second source so a missing/broken pip-licenses does not leave
+          # the step with zero candidates.
+          import shutil as _shutil
+
+          scan_status = "ok"
+          diagnostic = ""
+          packages = []
+
+          pip_licenses = _shutil.which("pip-licenses")
+          if pip_licenses is None:
+              scan_status = "unavailable"
+              diagnostic = "pip-licenses not found on PATH"
+          else:
+              proc = subprocess.run(
+                  [pip_licenses, "--format=json", "--with-urls"],
+                  stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                  check=False,
+              )
+              if proc.returncode != 0:
+                  scan_status = "unavailable"
+                  diagnostic = (f"pip-licenses exited {proc.returncode}: "
+                                f"{proc.stderr.strip()[:2000]}")
+              else:
+                  try:
+                      packages = json.loads(proc.stdout)
+                  except json.JSONDecodeError as exc:
+                      scan_status = "unavailable"
+                      diagnostic = f"pip-licenses produced unparsable JSON: {exc}"
+
+          if scan_status == "unavailable":
+              import sys as _sys
+              diagnostic = diagnostic.replace("\n", " ").replace("\r", " ")
+              # printed to stderr, not stdout: the whole heredoc's stdout is
+              # redirected into $GITHUB_OUTPUT, so a stdout print here would
+              # land inside the step outputs file rather than the job log.
+              print(f"::warning::no-metadata scan unavailable: {diagnostic}", file=_sys.stderr)
+              packages = [
+                  {"Name": dist.metadata.get("Name") or "",
+                   "Version": dist.metadata.get("Version") or "",
+                   "License": dist.metadata.get("License") or ""}
+                  for dist in distributions() if dist.metadata.get("Name")
+              ]
+
+          # Reserved for a package confirmed by a human to ship a forbidden
+          # licence despite carrying no machine-readable licence metadata on
+          # PyPI. Fed by the caller's deny_no_metadata workflow_call input so
+          # denying a package does not require editing this shared workflow.
+          DENY_NO_METADATA: set[str] = {
+              re.sub(r'[-_.]+', '-', n.strip()).lower()
+              for n in os.environ.get("DENY_NO_METADATA_INPUT", "").split(",")
+              if n.strip()
+          }
+
+          # Same categoriser and fail_licenses parsing as the "Detect combined-
+          # license packages safe by component" step above (kept in sync
+          # rather than imported: each step is an independent inline script).
+          # Used below so a package whose OWN metadata is absent but whose
+          # inherited (PyPI history) licence classifies as forbidden is not
+          # silently excluded.
+          NETWORK = [r"\bAffero", r"\bAGPL", r"GNU Affero General Public License",
+                     r"\bOSL", r"Open Software License", r"\bRPSL"]
+          STRONG = [r"GNU General Public License(?!.*classpath|.*linking|.*exception)",
+                    r"\bGPL(?!.*classpath|.*linking|.*exception)",
+                    r"IBM Public License", r"\bRPL", r"Reciprocal Public License",
+                    r"Sleepycat License"]
+          WEAK = [r"GNU Lesser General Public License", r"\bLGPL",
+                  r"GNU General Public License.*(?:classpath|linking|exception)",
+                  r"\bGPL.*(?:classpath|linking|exception)",
+                  r"\bMPL", r"Mozilla Public License", r"\bEPL", r"Eclipse Public License",
+                  r"\bEUPL", r"European Union Public Licence", r"\bCDDL",
+                  r"Common Development and Distribution License", r"\bCPL",
+                  r"Common Public License", r"\bAPSL", r"Apple Public Source License",
+                  r"\bODbL", r"Open Database License"]
+          PERMISSIVE = [r"\bApache", r"Apache Software License", r"BSD", r"\bMIT\b",
+                        r"MIT License", r"Artistic", r"CC0", r"Public Domain",
+                        r"Unlicense", r"\bISC\b", r"ISC License",
+                        r"Python Software Foundation License", r"\bPSF", r"\bzlib",
+                        r"WTFPL", r"\bW3C\b", r"Historical Permission Notice"]
+
+          def classify(component):
+              for bucket, cats in ((NETWORK, "NetworkCopyleft"), (STRONG, "StrongCopyleft"),
+                                    (WEAK, "WeakCopyleft"), (PERMISSIVE, "Permissive")):
+                  if any(re.search(p, component, re.IGNORECASE) for p in bucket):
+                      return cats
+              return "Other"
+
+          fail_raw = {c.strip() for c in (os.environ.get("FAIL_LICENSES", "")).split(",") if c.strip()}
+          fail_categories = set(fail_raw)
+          if "Copyleft" in fail_categories:
+              fail_categories |= {"StrongCopyleft", "NetworkCopyleft", "WeakCopyleft"}
+
+          exclude_licenses = os.environ.get("EXCLUDE_LICENSES", "").strip()
+
+          expression_by_name = {}
+          classifier_by_name = {}
+          for dist in distributions():
+              name = dist.metadata.get("Name") or ""
+              if not name:
+                  continue
+              canonical = re.sub(r'[-_.]+', '-', name).lower()
+              expression_by_name[canonical] = (dist.metadata.get("License-Expression") or "").strip()
+              classifiers = dist.metadata.get_all("Classifier") or []
+              classifier_by_name[canonical] = any(c.startswith("License ::") for c in classifiers)
+
+          safe_names = []
+          warnings = []
+          for pkg in packages:
+              name = pkg.get("Name", "")
+              version = pkg.get("Version", "")
+              if not name:
+                  continue
+              canonical = re.sub(r'[-_.]+', '-', name).lower()
+              license_field = (pkg.get("License") or "").strip()
+              has_license_field = bool(license_field) and license_field.upper() != "UNKNOWN"
+              has_expression = bool(expression_by_name.get(canonical))
+              has_classifier = classifier_by_name.get(canonical, False)
+              if has_license_field or has_expression or has_classifier:
+                  continue  # some licence metadata exists; leave to the existing checks
+              if canonical in DENY_NO_METADATA:
+                  continue  # explicit deny: left to fail via the checker as "Error"
+
+              def _classifier_stripped(v):
+                  # "License :: OSI Approved :: Mozilla Public License 2.0 (MPL 2.0)"
+                  # -> "Mozilla Public License 2.0": the form a caller's exclude
+                  # pattern is written against, matching the license-field form.
+                  stripped = re.sub(r"^License :: (OSI Approved :: )?", "", v)
+                  return re.sub(r"\s*\([^)]*\)\s*$", "", stripped).strip()
+
+              inherited = _released_licence(name)
+              inherited_offending = [
+                  v for v in inherited.get("values", []) if classify(v) in fail_categories
+              ] if inherited.get("status") == "found" else []
+              inherited_forbidden = bool(inherited_offending) and not (
+                  exclude_licenses and all(
+                      re.search(exclude_licenses, v) or re.search(exclude_licenses, _classifier_stripped(v))
+                      for v in inherited_offending
+                  )
+              )
+
+              if not inherited_forbidden:
+                  name_re = re.escape(canonical).replace(r"\-", "[-_.]")
+                  safe_names.append(rf"(?i:^{name_re}([=<>!~ @;].*)?$)")
+              inherited = dict(inherited, offending=inherited_offending)
+              warnings.append({"name": name, "version": version, "inherited": inherited,
+                                "forbidden": inherited_forbidden})
+
+          print(f"regex={'|'.join(safe_names)}")
+          print(f"warnings={json.dumps(warnings)}")
+          print(f"scan_status={scan_status}")
+          print(f"diagnostic={diagnostic}")
           PYEOF
 
       - name: Build exclude regex
         id: exclude
-        # Union four sources into one anchored PCRE alternation:
+        # Union five sources into one anchored PCRE alternation:
         #   1. the package under test (auto-derived from pyproject.toml/setup.py) — its
         #      own Apache-2.0 metadata trips pilosus on PEP 639 `license = {text = ...}`;
         #   2. the central whitelist of license-flagged-but-safe packages;
         #   3. the caller's repo-specific exclude_packages.
         #   4. packages auto-detected as safe combined-license strings (see the
         #      "Detect combined-license packages safe by component" step above).
+        #   5. packages carrying no licence metadata at all (see the "Detect
+        #      packages with no licence metadata" step above): reported as a
+        #      WARN row, not a hard failure, unless denied by name.
         # Each branch stays anchored, so an empty caller input produces no leading/
         # trailing '|' and no empty alternation. Source of truth: docs/license-whitelist.md.
         env:
           CALLER_EXCLUDE: ${{ inputs.exclude_packages }}
           COMBINED_EXCLUDE: ${{ steps.combined.outputs.regex }}
+          NO_METADATA_EXCLUDE: ${{ steps.no_metadata.outputs.regex }}
         run: |
           python3 <<'PYEOF' >> "$GITHUB_OUTPUT"
           import os
@@ -349,12 +699,29 @@ jobs:
           #          unmodified imported library — same footing as tqdm. The
           #          checker categorises the combined expression as WeakCopyleft.
           #          Pulled transitively across OVOS via ovos-bus-client/ovos-config.
+          #   setuptools — MIT (bundled LICENSE file). The 79.x wheels declare
+          #          no `License`, no `License-Expression` and no license
+          #          classifier, only `License-File: LICENSE`, so the checker
+          #          reports category "Error". 80.0 and later declare
+          #          `License-Expression: MIT`, which the PEP 639 step above
+          #          reads. Pulled by nearly every build.
+          #   torchao — BSD-3-Clause (bundled LICENSE in pytorch/ao, © 2023 Meta,
+          #          with the "neither the name of the copyright holder" clause
+          #          that separates BSD-3 from BSD-2; the project README carries
+          #          a BSD-3-Clause badge). 0.18.0 declares no `License`, no
+          #          `License-Expression` and no license classifier, only
+          #          `License-File: LICENSE`, so the checker reports category
+          #          "Other" (seen on ovos-stt-plugin-nemo#39). Same shape as
+          #          setuptools 79.x above. Pulled transitively by the ML stack.
+          #          Miro's ruling, decision torchao-no-metadata-read-licence.
           central = (r"(?i:^bidict([=<>!~ @;].*)?$)"
                      r"|(?i:^tqdm([=<>!~ @;].*)?$)|(?i:^marisa[-_]trie([=<>!~ @;].*)?$)"
                      r"|(?i:^paho[-_]mqtt([=<>!~ @;].*)?$)"
                      r"|(?i:^fsspec([=<>!~ @;].*)?$)|(?i:^skops([=<>!~ @;].*)?$)"
                      r"|(?i:^orjson([=<>!~ @;].*)?$)"
-                     r"|(?i:^timezonefinder[-_]data([=<>!~ @;].*)?$)")
+                     r"|(?i:^timezonefinder[-_]data([=<>!~ @;].*)?$)"
+                     r"|(?i:^setuptools([=<>!~ @;].*)?$)"
+                     r"|(?i:^torchao([=<>!~ @;].*)?$)")
 
           # 3. Caller-supplied repo-specific excludes.
           caller = (os.environ.get("CALLER_EXCLUDE") or "").strip()
@@ -362,13 +729,21 @@ jobs:
           # 4. Packages auto-detected as safe combined-license strings.
           combined = (os.environ.get("COMBINED_EXCLUDE") or "").strip()
 
-          parts = [p for p in (self_pattern, central.strip(), caller, combined) if p]
+          # 5. Packages carrying no licence metadata at all.
+          no_metadata = (os.environ.get("NO_METADATA_EXCLUDE") or "").strip()
+
+          parts = [p for p in (self_pattern, central.strip(), caller, combined, no_metadata) if p]
           if not parts:
               merged = ""
           elif len(parts) == 1:
               merged = parts[0]
           else:
-              merged = "|".join(f"({p})" for p in parts)
+              # Python rejects a global flag such as `(?i)` after the start, so
+              # a part's leading flags become a scoped group, same in Java regex.
+              def scoped(p):
+                  m = re.match(r"\(\?([imsx]+)\)", p)
+                  return f"(?{m[1]}:{p[m.end():]})" if m else p
+              merged = "|".join(f"({scoped(p)})" for p in parts)
           print(f"regex={merged}")
           PYEOF
 
@@ -377,6 +752,12 @@ jobs:
         uses: pilosus/action-pip-license-checker@v3
         # continue-on-error so the PR comment step always runs, even when licenses fail.
         # The job still fails at the end via the outcome check below (unless warn_only).
+        #
+        # report-format: json (rather than the default padded-text table)
+        # so the "Re-check Error rows" step below can read each failing row's
+        # name, version and category structurally instead of splitting a
+        # printf-padded line, which breaks on any license name containing a
+        # space (T-3910 second finding).
         continue-on-error: true
         with:
           requirements: 'requirements-all.txt'
@@ -384,43 +765,301 @@ jobs:
           fails-only: true
           totals: true
           headers: true
+          report-format: 'json'
           exclude: ${{ steps.exclude.outputs.regex }}
           exclude-license: ${{ inputs.exclude_licenses }}
 
+      - name: Re-check Error rows from installed metadata
+        id: recheck
+        # T-3910 second finding: the pilosus action's own PyPI lookup fails
+        # non-deterministically — nine rows in one caller run (httpx,
+        # huggingface-hub, markdown-it-py, ovos-config, pyyaml,
+        # quebra-frases, standard-aifc, standard-chunk, watchdog) read
+        # category "Error", yet pyyaml carries MIT and an OSI classifier on
+        # PyPI, and the same head passed a plain re-run with nothing changed
+        # (ovos-skill-mark1-ctrl#55). An "Error" row is a failed lookup
+        # inside the checker, not a licence fact.
+        #
+        # For every row the action marked "Error", read the installed
+        # distribution's own metadata (License / License-Expression /
+        # classifiers), falling back to the PyPI JSON for the exact
+        # installed version as a second source, and classify the result with
+        # the same categoriser pasted into the two steps above. A row that
+        # resolves to a category the caller does not fail on passes with a
+        # WARN; a row that resolves to a forbidden category still fails; a
+        # row with no metadata anywhere is left to the existing no-metadata
+        # WARN path rather than treated as a fresh forbidden finding. A row
+        # in any OTHER failing category (StrongCopyleft, NetworkCopyleft,
+        # WeakCopyleft, Other) is untouched — only "Error" rows are
+        # re-judged, so a genuine forbidden licence still fails the job.
+        env:
+          OUTCOME: ${{ steps.license_check_report.outcome }}
+          REPORT: ${{ steps.license_check_report.outputs.report }}
+          FAIL_LICENSES: ${{ inputs.fail_licenses }}
+        run: |
+          python3 <<'PYEOF' >> "$GITHUB_OUTPUT"
+          import json
+          import os
+          import re
+          import sys
+          import urllib.request
+          from importlib.metadata import distributions
+
+          # Same categoriser as the "Detect combined-license packages safe by
+          # component" and "Detect packages with no licence metadata" steps
+          # above (kept in sync rather than imported: each step is an
+          # independent inline script). Covered by
+          # test_license_check_classifier_parity.py.
+          NETWORK = [r"\bAffero", r"\bAGPL", r"GNU Affero General Public License",
+                     r"\bOSL", r"Open Software License", r"\bRPSL"]
+          STRONG = [r"GNU General Public License(?!.*classpath|.*linking|.*exception)",
+                    r"\bGPL(?!.*classpath|.*linking|.*exception)",
+                    r"IBM Public License", r"\bRPL", r"Reciprocal Public License",
+                    r"Sleepycat License"]
+          WEAK = [r"GNU Lesser General Public License", r"\bLGPL",
+                  r"GNU General Public License.*(?:classpath|linking|exception)",
+                  r"\bGPL.*(?:classpath|linking|exception)",
+                  r"\bMPL", r"Mozilla Public License", r"\bEPL", r"Eclipse Public License",
+                  r"\bEUPL", r"European Union Public Licence", r"\bCDDL",
+                  r"Common Development and Distribution License", r"\bCPL",
+                  r"Common Public License", r"\bAPSL", r"Apple Public Source License",
+                  r"\bODbL", r"Open Database License"]
+          PERMISSIVE = [r"\bApache", r"Apache Software License", r"BSD", r"\bMIT\b",
+                        r"MIT License", r"Artistic", r"CC0", r"Public Domain",
+                        r"Unlicense", r"\bISC\b", r"ISC License",
+                        r"Python Software Foundation License", r"\bPSF", r"\bzlib",
+                        r"WTFPL", r"\bW3C\b", r"Historical Permission Notice"]
+
+          def classify(component):
+              for bucket, cats in ((NETWORK, "NetworkCopyleft"), (STRONG, "StrongCopyleft"),
+                                    (WEAK, "WeakCopyleft"), (PERMISSIVE, "Permissive")):
+                  if any(re.search(p, component, re.IGNORECASE) for p in bucket):
+                      return cats
+              return "Other"
+
+          fail_raw = {c.strip() for c in (os.environ.get("FAIL_LICENSES", "")).split(",") if c.strip()}
+          fail_categories = set(fail_raw)
+          if "Copyleft" in fail_categories:
+              fail_categories |= {"StrongCopyleft", "NetworkCopyleft", "WeakCopyleft"}
+
+          outcome = os.environ.get("OUTCOME", "success")
+          raw_report = (os.environ.get("REPORT") or "").strip()
+
+          def emit(still_failing, notes):
+              print(f"still_failing={'true' if still_failing else 'false'}")
+              print(f"notes={json.dumps(notes)}")
+
+          if outcome != "failure":
+              emit(False, [])
+              sys.exit(0)
+
+          if not raw_report:
+              # The pilosus step carries continue-on-error: true, so a
+              # failing outcome can still leave outputs.report empty (the
+              # action crashed or exited non-zero for its own reasons before
+              # emitting a report). Nothing here can vouch for that run, so
+              # it stays a hard failure exactly as dev's raw-outcome gate
+              # would have made it, rather than reading "no rows" as "no
+              # violations".
+              emit(True, [])
+              sys.exit(0)
+
+          try:
+              report = json.loads(raw_report)
+              items = report.get("items") or []
+          except (json.JSONDecodeError, AttributeError):
+              # Can't parse the structured report: stay conservative and keep
+              # the original failing verdict rather than silently pass a run
+              # this step cannot actually judge.
+              emit(True, [])
+              sys.exit(0)
+
+          # Split into rows the checker marked "Error" (re-judged below) and
+          # every other row in this fails-only report. A row whose `license`
+          # object carries no `type`, or is null/missing altogether, is an
+          # unrecognised shape rather than a confirmed non-issue — it stays
+          # in the "other" bucket and keeps the job failing, the same as any
+          # named category (StrongCopyleft, etc).
+          error_items = []
+          non_error_forbidden = False
+          for it in items:
+              lic = it.get("license")
+              lic_type = lic.get("type") if isinstance(lic, dict) else None
+              if lic_type == "Error":
+                  error_items.append(it)
+              else:
+                  non_error_forbidden = True
+
+          def read_values(get_field, get_classifiers):
+              # get_field("License") / get_field("License-Expression") style
+              # accessor plus a classifier list; shared by the installed
+              # distribution's metadata and the PyPI JSON `info` block below.
+              values = []
+              lf = (get_field("License") or "").strip()
+              if lf and lf.upper() != "UNKNOWN":
+                  values.append(lf)
+              expr = (get_field("License-Expression") or "").strip()
+              if expr:
+                  values.append(expr)
+              values += [c for c in get_classifiers() if c.startswith("License ::")]
+              return values
+
+          installed_by_name = {}
+          for dist in distributions():
+              dn = dist.metadata.get("Name") or ""
+              if not dn:
+                  continue
+              canonical = re.sub(r"[-_.]+", "-", dn).lower()
+              values = read_values(
+                  dist.metadata.get, lambda: dist.metadata.get_all("Classifier") or [])
+              if values:
+                  installed_by_name[canonical] = values
+
+          def pypi_licence(name, version):
+              """Look up the exact installed version on PyPI. Returns a dict
+              with a "status" of "found" (values present), "none" (the
+              lookup succeeded and genuinely carries no licence metadata) or
+              "unavailable" (the lookup itself failed — network, timeout,
+              404 — which must never read the same as a confirmed absence,
+              e.g. on a fork PR with no network egress)."""
+              try:
+                  req = urllib.request.Request(
+                      f"https://pypi.org/pypi/{name}/{version}/json",
+                      headers={"User-Agent": "gh-automations-license-check"})
+                  with urllib.request.urlopen(req, timeout=10) as r:
+                      data = json.load(r)
+              except Exception:
+                  return {"status": "unavailable", "values": []}
+              info = data.get("info", {}) or {}
+              values = read_values(
+                  lambda k: {"License": info.get("license"),
+                             "License-Expression": info.get("license_expression")}.get(k),
+                  lambda: info.get("classifiers", []) or [])
+              return {"status": "found" if values else "none", "values": values}
+
+          any_error_forbidden = False
+          notes = []
+          for it in error_items:
+              dep = it.get("dependency") or {}
+              name = dep.get("name", "")
+              version = dep.get("version", "")
+              canonical = re.sub(r"[-_.]+", "-", name).lower()
+
+              values = installed_by_name.get(canonical)
+              lookup_status = None
+              if values is None:
+                  if name and version:
+                      result = pypi_licence(name, version)
+                      lookup_status = result["status"]
+                      values = result["values"] or None
+                  else:
+                      lookup_status = "none"
+
+              if not values:
+                  if lookup_status == "unavailable":
+                      notes.append(f"`{name}=={version}` — licence lookup failed in the "
+                                   "checker; the installed metadata is absent and the "
+                                   "PyPI lookup failed too (excluded, see no-metadata WARN)")
+                  else:
+                      notes.append(f"`{name}=={version}` — licence lookup failed in the "
+                                   "checker; no installed or PyPI metadata found either "
+                                   "(excluded, see no-metadata WARN)")
+                  continue
+
+              # Every value found (License field, License-Expression, every
+              # `License ::` classifier) is classified — not only the first
+              # one — so a stale permissive `License:` field beside a newer
+              # forbidden `License-Expression` (the ordinary shape of a
+              # PEP 639 migration) still fails, regardless of which value a
+              # tool happened to write first.
+              offending = [v for v in values if classify(v) in fail_categories]
+              if offending:
+                  any_error_forbidden = True
+                  notes.append(f"`{name}=={version}` — licence lookup failed in the "
+                               f"checker; installed metadata reads {', '.join(values)} "
+                               f"(forbidden: {', '.join(offending)}; still fails)")
+              else:
+                  notes.append(f"`{name}=={version}` — licence lookup failed in the "
+                               f"checker; installed metadata reads {', '.join(values)}")
+
+          emit(non_error_forbidden or any_error_forbidden, notes)
+          PYEOF
+
       - name: Generate full license breakdown
         id: license_breakdown
+        # Report-only: a failed breakdown must not fail the licence check.
+        continue-on-error: true
+        env:
+          COMBINED_REGEX: ${{ steps.exclude.outputs.regex }}
         run: |
-          # Run pip-licenses to get the full per-package breakdown as JSON.
-          # Use the same combined exclude (self + caller-supplied) as the pilosus check.
-          COMBINED="${{ steps.exclude.outputs.regex }}"
-          if [ -n "$COMBINED" ]; then
-            # pip-licenses uses --ignore-packages with space-separated names; the combined
-            # pattern is a PCRE regex intended for pilosus.  Pass it via --filter-strings
-            # which also supports regex-style matching in pip-licenses.
-            EXCLUDE_ARGS="--filter-strings $COMBINED"
+          set -uo pipefail
+          # pip-licenses has no regex exclude. --filter-strings takes NO argument
+          # (it is the code-page filter, paired with --filter-code-page), so
+          # "--filter-strings <regex>" made the regex an unexpected positional
+          # argument, pip-licenses exited 2, and the fallback wrote an empty list.
+          # Every breakdown therefore said 0 packages.
+          #
+          # So the whole breakdown is taken here, and the combined exclude is
+          # applied below in python against "name==version" — the same string the
+          # pilosus check matches, which keeps the two in step.
+          if ! pip-licenses \
+                 --format=json \
+                 --with-urls \
+                 --order=license \
+                 > /tmp/pip-licenses-all.json 2> /tmp/pip-licenses.err; then
+            echo "::error title=License breakdown::pip-licenses failed, so no package breakdown could be produced."
+            cat /tmp/pip-licenses.err >&2
+            exit 1
           fi
-          pip-licenses \
-            --format=json \
-            --with-urls \
-            --order=license \
-            $EXCLUDE_ARGS \
-            > /tmp/pip-licenses.json 2>/dev/null || echo "[]" > /tmp/pip-licenses.json
-          # Summarize license distribution for the step output
-          DIST=$(python3 -c "
-          import json, collections
-          try:
-              data = json.load(open('/tmp/pip-licenses.json'))
-              counts = collections.Counter(p['License'] for p in data)
-              total = len(data)
-              print(total)
-          except Exception:
-              print(0)
-          ")
-          echo "total_packages=$DIST" >> $GITHUB_OUTPUT
+          python3 - <<'PYEOF'
+          import json, os, re, sys
+
+          with open("/tmp/pip-licenses-all.json") as f:
+              packages = json.load(f)
+
+          combined = (os.environ.get("COMBINED_REGEX") or "").strip()
+          kept = packages
+          excluded = []
+          if combined:
+              try:
+                  pattern = re.compile(combined)
+              except re.error as exc:
+                  print(f"::error title=License breakdown::the combined exclude is not a"
+                        f" valid regex, so nothing could be excluded: {exc}", file=sys.stderr)
+                  raise SystemExit(1)
+              matched = [bool(pattern.fullmatch(f"{p.get('Name', '')}=={p.get('Version', '')}"))
+                         for p in packages]
+              kept = [p for p, hit in zip(packages, matched) if not hit]
+              excluded = [p.get("Name", "?") for p, hit in zip(packages, matched) if hit]
+
+          with open("/tmp/pip-licenses.json", "w") as f:
+              json.dump(kept, f)
+
+          print(f"pip-licenses read {len(packages)} package(s);"
+                f" {len(excluded)} excluded; {len(kept)} in the breakdown")
+          if excluded:
+              print(f"excluded: {', '.join(sorted(excluded))}")
+
+          if not kept:
+              print("::warning title=License breakdown::the breakdown is empty."
+                    " Either nothing is installed or the exclude matched everything.")
+
+          with open(os.environ["GITHUB_OUTPUT"], "a") as f:
+              f.write(f"total_packages={len(kept)}\n")
+          PYEOF
 
       - name: Print report
         if: always()
-        run: echo "${{ steps.license_check_report.outputs.report }}"
+        # The report is a JSON string that can carry a license name with
+        # parentheses, e.g. "GNU General Public License (GPL)". Expanded
+        # straight onto the run line ("run: echo ${{ ... }}") that text
+        # becomes bare bash words, and an unescaped "(" is a syntax error
+        # ("syntax error near unexpected token '('"), failing the whole
+        # step regardless of the licence verdict. Passed through env and
+        # printed with a quoted variable, the content is inert to the shell.
+        env:
+          REPORT: ${{ steps.license_check_report.outputs.report }}
+        run: printf '%s\n' "$REPORT"
 
       - name: Format license section for PR comment
         if: ${{ inputs.pr_comment && github.event_name == 'pull_request' }}
@@ -428,9 +1067,45 @@ jobs:
           python3 - <<'PYEOF'
           import json, os, collections
 
-          outcome = os.environ["OUTCOME"]
-          report = os.environ["REPORT"].strip()
+          # The pilosus action's raw outcome can include "Error" rows that
+          # the re-check step below clears from installed metadata (T-3910
+          # second finding), so the still_failing verdict — not the action's
+          # own outcome — is what the header and the final job-fail step act on.
+          still_failing = os.environ.get("STILL_FAILING", "false") == "true"
+          outcome = "failure" if still_failing else "success"
+          report_raw = os.environ["REPORT"].strip()
+          try:
+              recheck_notes = json.loads(os.environ.get("RECHECK_NOTES") or "[]")
+          except json.JSONDecodeError:
+              recheck_notes = []
           total_packages = int(os.environ.get("TOTAL_PACKAGES", "0"))
+          try:
+              no_metadata_warnings = json.loads(os.environ.get("NO_METADATA_WARNINGS") or "[]")
+          except json.JSONDecodeError:
+              no_metadata_warnings = []
+          no_metadata_scan_status = os.environ.get("NO_METADATA_SCAN_STATUS", "ok")
+          no_metadata_diagnostic = os.environ.get("NO_METADATA_DIAGNOSTIC", "")
+
+          # The action's report is now requested as JSON (report-format:
+          # json) so the re-check step can read each row structurally; render
+          # it back into the same plain rows-of-text shape the comment used
+          # to show, one "name:version  License Name  License Type  Misc"
+          # line per failing row.
+          report = ""
+          if report_raw:
+              try:
+                  parsed_report = json.loads(report_raw)
+                  rows = []
+                  for it in parsed_report.get("items") or []:
+                      dep = it.get("dependency") or {}
+                      lic = it.get("license") or {}
+                      rows.append(
+                          f"{dep.get('name', '')}:{dep.get('version', '')}  "
+                          f"{lic.get('name', '')}  {lic.get('type', '')}  "
+                          f"{it.get('misc') or ''}".rstrip())
+                  report = "\n".join(rows)
+              except json.JSONDecodeError:
+                  report = report_raw
 
           # Load full license breakdown from pip-licenses
           try:
@@ -453,6 +1128,52 @@ jobs:
               lines.append(f"❌ License violations detected{pkg_note} — review required before merging.")
               if report:
                   lines.append(f"\n```\n{report}\n```")
+
+          # Packages with no licence metadata at all: reported as a WARN row,
+          # never a hard failure, unless denied by name (see the "Detect
+          # packages with no licence metadata" step).
+          def short_licence(value):
+              # A PyPI-reported licence value can be a full classifier string
+              # or a multi-line blurb; keep the WARN row to one short line.
+              first_line = (value or "").splitlines()[0].strip() if value else ""
+              if len(first_line) > 60:
+                  first_line = first_line[:60].rstrip() + "…"
+              return first_line
+
+          # T-3910 second finding: rows the checker itself marked "Error"
+          # (a failed licence lookup, not a licence fact) re-judged from
+          # installed/PyPI metadata. Shown regardless of the final verdict,
+          # so a passing run still names what it cleared.
+          if recheck_notes:
+              lines.append("\n**🔁 Re-checked \"Error\" rows (checker lookup failed):**")
+              for note in recheck_notes:
+                  lines.append(f"- {note}")
+
+          if no_metadata_scan_status == "unavailable":
+              lines.append(
+                  f"\n**⚠️ No-metadata scan unavailable:** {no_metadata_diagnostic} "
+                  "— falling back to installed-distribution metadata; a package "
+                  "with no licence metadata could still be missed here.")
+
+          if no_metadata_warnings:
+              lines.append("\n**⚠️ No licence metadata found (not blocking):**")
+              for w in no_metadata_warnings:
+                  inherited = w.get("inherited") or {}
+                  status = inherited.get("status")
+                  if status == "found" and w.get("forbidden"):
+                      offending = (inherited.get("offending") or inherited.get("values")
+                                   or [inherited["license"]])
+                      note = (f" — inherited from {w['name']} {inherited['version']}: "
+                              f"{', '.join(short_licence(v) for v in offending)} "
+                              f"(forbidden; NOT excluded, still fails)")
+                  elif status == "found":
+                      note = (f" — inherited from {w['name']} {inherited['version']}: "
+                              f"{short_licence(inherited['license'])}")
+                  elif status == "unavailable":
+                      note = " — licence lookup unavailable"
+                  else:
+                      note = " — no released version carries licence metadata either"
+                  lines.append(f"- `{w['name']}=={w['version']}`{note}")
 
           # License distribution summary (always shown)
           if all_pkgs:
@@ -500,9 +1221,13 @@ jobs:
               f.write("\n".join(lines))
           PYEOF
         env:
-          OUTCOME: ${{ steps.license_check_report.outcome }}
+          STILL_FAILING: ${{ steps.recheck.outputs.still_failing }}
           REPORT: ${{ steps.license_check_report.outputs.report }}
+          RECHECK_NOTES: ${{ steps.recheck.outputs.notes }}
           TOTAL_PACKAGES: ${{ steps.license_breakdown.outputs.total_packages }}
+          NO_METADATA_WARNINGS: ${{ steps.no_metadata.outputs.warnings }}
+          NO_METADATA_SCAN_STATUS: ${{ steps.no_metadata.outputs.scan_status }}
+          NO_METADATA_DIAGNOSTIC: ${{ steps.no_metadata.outputs.diagnostic }}
 
       - name: Post license section to PR comment
         if: ${{ inputs.pr_comment && github.event_name == 'pull_request' }}
@@ -518,13 +1243,86 @@ jobs:
 
       # Fail the job after posting the PR comment so the check status is correct.
       # Skipped when warn_only is true — violations are reported but don't block the merge.
+      #
+      # Gated on the re-check step's still_failing output rather than the
+      # pilosus action's own outcome: an "Error" row the checker could not
+      # look up is judged from installed/PyPI metadata first (T-3910 second
+      # finding), and the job only fails when a forbidden row remains.
       - name: Fail job if license check failed
-        if: ${{ steps.license_check_report.outcome == 'failure' && !inputs.warn_only }}
+        if: ${{ steps.recheck.outputs.still_failing == 'true' && !inputs.warn_only }}
         run: |
           echo "License check failed — see report above."
           exit 1
 
       - name: Warn about license violations (warn_only mode)
-        if: ${{ steps.license_check_report.outcome == 'failure' && inputs.warn_only }}
+        if: ${{ steps.recheck.outputs.still_failing == 'true' && inputs.warn_only }}
         run: |
           echo "::warning::License violations found (warn_only=true — job not failed). See PR comment for details."
+
+  # The licence files and large data that the package itself ships, compared
+  # with its own License-Expression and License-File. license_tests above
+  # audits the dependencies; this job audits the wheel. A wheel that does not
+  # build gives the same non-zero exit as a finding, so "warn" reports a
+  # build failure as a warning and never as a job error.
+  wheel_licences:
+    if: ${{ inputs.wheel_licences != 'off' }}
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 10
+    permissions:
+      pull-requests: write
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Checkout gh-automations scripts
+        uses: actions/checkout@v7
+        with:
+          repository: OpenVoiceOS/gh-automations
+          ref: ${{ inputs.gh_automations_ref }}
+          path: _gh_automations/
+
+      - name: Setup Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: ${{ inputs.python_version }}
+
+      - name: Install uv
+        run: pip install uv
+
+      - name: Check the wheel licences
+        id: wheel
+        run: |
+          set +e
+          python3 _gh_automations/scripts/check_wheel_licences.py --build . > /tmp/wheel-licences.txt 2>&1
+          rc=$?
+          set -e
+          if [ "$rc" -ne 0 ]; then echo "failed=true" >> "$GITHUB_OUTPUT"; fi
+          cat /tmp/wheel-licences.txt
+          {
+            echo '```'
+            cat /tmp/wheel-licences.txt
+            echo '```'
+          } > /tmp/wheel-licences.md
+          cat /tmp/wheel-licences.md >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Post wheel licence section to PR comment
+        if: ${{ inputs.pr_comment && github.event_name == 'pull_request' }}
+        run: |
+          python3 _gh_automations/scripts/update_pr_comment.py \
+            --repo "${{ github.repository }}" \
+            --pr "${{ github.event.pull_request.number }}" \
+            --section-id "wheel-licences" \
+            --title "📦 Wheel licences" \
+            --content-file /tmp/wheel-licences.md
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Fail job if the wheel licences do not match the metadata
+        if: ${{ steps.wheel.outputs.failed == 'true' && inputs.wheel_licences == 'fail' }}
+        run: |
+          echo "The wheel licence metadata does not match its licence files, or the wheel did not build. See the report above."
+          exit 1
+
+      - name: Warn about wheel licence mismatches
+        if: ${{ steps.wheel.outputs.failed == 'true' && inputs.wheel_licences != 'fail' }}
+        run: echo "::warning::The wheel licence metadata does not match its licence files, or the wheel did not build (wheel_licences=warn, job not failed). See the job summary."

@@ -43,6 +43,24 @@ on:
         description: >
           When true, the job fails if any required file is absent.
           Default is false — docs check is informational.
+      docs_standard:
+        type: boolean
+        default: false
+        description: >
+          Check README.md and docs/ against the OVOS docs standard with
+          scripts/check_docs_standard.py: agent hints, page footers, agent
+          scratch files and relative links. Informational unless fail_on_standard is true.
+      hf_space:
+        type: string
+        default: ""
+        description: >
+          The owner/name of the Hugging Face Space that demonstrates the
+          repository. With docs_standard, the README must link it.
+      fail_on_standard:
+        type: boolean
+        default: false
+        description: >
+          When true, the job fails if the docs standard check has a finding.
       pr_comment:
         type: boolean
         default: true
@@ -62,7 +80,6 @@ jobs:
         uses: actions/checkout@v7
 
       - name: Checkout gh-automations scripts
-        if: ${{ inputs.pr_comment && github.event_name == 'pull_request' }}
         uses: actions/checkout@v7
         with:
           repository: OpenVoiceOS/gh-automations
@@ -112,15 +129,47 @@ jobs:
         # continue-on-error so the PR comment step always runs.
         continue-on-error: true
         run: |
-          npm install -g markdownlint-cli2 2>/dev/null
-          if [ -n "${{ inputs.markdownlint_config }}" ]; then
-            markdownlint-cli2 --config "${{ inputs.markdownlint_config }}" "**/*.md" \
-              2>&1 | tee /tmp/markdownlint-output.txt || true
-          else
-            markdownlint-cli2 "**/*.md" \
-              2>&1 | tee /tmp/markdownlint-output.txt || true
+          # One run, its own exit status, and the file count it prints. The
+          # old step muted the install, piped the run into tee behind
+          # `|| true`, then ran the linter a third time for the outcome; a
+          # crashed install or a lint that never ran read as clean (T-2338).
+          rm -f /tmp/markdownlint-output.txt /tmp/markdownlint-status.txt
+          if ! npm install -g markdownlint-cli2; then
+            echo "status=install-failed" > /tmp/markdownlint-status.txt
+            echo "::warning title=markdownlint did not install::npm install -g markdownlint-cli2 failed; the documents were not linted"
+            exit 1
           fi
-          markdownlint-cli2 "**/*.md" 2>&1
+          CONFIG_ARGS=()
+          if [ -n "${{ inputs.markdownlint_config }}" ]; then
+            CONFIG_ARGS=(--config "${{ inputs.markdownlint_config }}")
+          fi
+          set +e
+          # "#_gh_automations/**" keeps the helper checkout out of the glob:
+          # the first honest run linted this repository's own docs under the
+          # caller's tree and reported 991 issues in 10 files that were not
+          # the caller's.
+          markdownlint-cli2 "${CONFIG_ARGS[@]}" "**/*.md" "#_gh_automations/**" 2>&1 | tee /tmp/markdownlint-output.txt
+          RC=${PIPESTATUS[0]}
+          set -e
+          # markdownlint-cli2 prints "Linting: N file(s)" before the findings
+          FILES=$(grep -oE '^Linting: [0-9]+ file' /tmp/markdownlint-output.txt | grep -oE '[0-9]+' | head -1)
+          ISSUES=$(grep -oE '^Summary: [0-9]+ issue' /tmp/markdownlint-output.txt | grep -oE '[0-9]+' | head -1)
+          echo "status=ran rc=$RC files=${FILES:-unknown} issues=${ISSUES:-unknown}" > /tmp/markdownlint-status.txt
+          if [ "${FILES:-0}" = "0" ]; then
+            echo "::warning title=markdownlint linted nothing::no *.md file matched; the result is empty, not clean"
+          fi
+          exit $RC
+
+      - name: Check the docs standard
+        id: docs_standard
+        if: ${{ inputs.docs_standard }}
+        # continue-on-error so the PR comment step always runs.
+        continue-on-error: true
+        run: |
+          python3 _gh_automations/scripts/check_docs_standard.py --root . \
+            --hf-space "$HF_SPACE" --json /tmp/docs-standard.json
+        env:
+          HF_SPACE: ${{ inputs.hf_space }}
 
       - name: Format docs check section for PR comment
         if: ${{ inputs.pr_comment && github.event_name == 'pull_request' }}
@@ -153,20 +202,42 @@ jobs:
           except (FileNotFoundError, json.JSONDecodeError):
               lines.append("⚠️ Docs check did not produce a report — check the job log.")
 
-          # Markdownlint results
+          # Markdownlint results, from the status the lint step wrote, so a
+          # lint that never ran is never reported as clean.
           if run_markdownlint:
               lines.append("")
-              if markdownlint_outcome == "success":
-                  lines.append("✅ **markdownlint**: no issues found")
-              elif markdownlint_outcome == "failure":
-                  try:
-                      ml_output = open("/tmp/markdownlint-output.txt").read().strip()
-                      error_lines = [l for l in ml_output.splitlines() if l.strip()]
-                      lines.append(f"⚠️ **markdownlint**: {len(error_lines)} issue(s) found — check job log")
-                  except FileNotFoundError:
-                      lines.append("⚠️ **markdownlint**: issues found — check job log")
+              try:
+                  status = open("/tmp/markdownlint-status.txt").read().split()
+              except FileNotFoundError:
+                  status = []
+              kv = dict(p.split("=", 1) for p in status if "=" in p)
+              files = kv.get("files", "unknown")
+              if kv.get("status") == "install-failed":
+                  lines.append("⚠️ **markdownlint**: did not install — the documents were not linted; see the job log")
+              elif kv.get("status") != "ran":
+                  lines.append("⚠️ **markdownlint**: did not run — see the job log")
+              elif files == "0":
+                  lines.append("⚠️ **markdownlint**: no *.md file matched — nothing was linted")
+              elif markdownlint_outcome == "success":
+                  lines.append(f"✅ **markdownlint**: no issues in {files} file(s)")
               else:
-                  lines.append("ℹ️ **markdownlint**: skipped")
+                  lines.append(f"⚠️ **markdownlint**: {kv.get('issues', 'some')} issue(s) in {files} file(s) — check the job log")
+
+          if os.environ.get("RUN_DOCS_STANDARD", "false").lower() == "true":
+              lines.append("")
+              try:
+                  report = json.load(open("/tmp/docs-standard.json"))
+              except (FileNotFoundError, json.JSONDecodeError):
+                  report = None
+              if report is None:
+                  lines.append("⚠️ **docs standard**: did not run — see the job log")
+              elif not report["findings"]:
+                  lines.append(f"✅ **docs standard**: no finding in {report['files']} file(s)")
+              else:
+                  lines.append(f"⚠️ **docs standard**: {len(report['findings'])} finding(s) in {report['files']} file(s)")
+                  lines.append("")
+                  for rule, where, what in report["findings"][:30]:
+                      lines.append(f"- {rule} `{where}`: {what}")
 
           with open("/tmp/docs-check-section.md", "w") as f:
               f.write("\n".join(lines))
@@ -175,6 +246,7 @@ jobs:
           FILE_CHECK_OUTCOME: ${{ steps.file_check.outcome }}
           MARKDOWNLINT_OUTCOME: ${{ steps.markdownlint.outcome }}
           RUN_MARKDOWNLINT: ${{ inputs.markdownlint }}
+          RUN_DOCS_STANDARD: ${{ inputs.docs_standard }}
 
       - name: Post docs check section to PR comment
         if: ${{ inputs.pr_comment && github.event_name == 'pull_request' }}
@@ -194,4 +266,10 @@ jobs:
         if: ${{ steps.file_check.outcome == 'failure' && inputs.fail_on_missing }}
         run: |
           echo "Required documentation files are missing — see report above."
+          exit 1
+
+      - name: Fail job if the docs standard check has a finding
+        if: ${{ steps.docs_standard.outcome == 'failure' && inputs.fail_on_standard }}
+        run: |
+          echo "The docs standard check has findings — see the report above."
           exit 1

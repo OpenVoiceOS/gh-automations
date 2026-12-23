@@ -1,5 +1,6 @@
-
 # OVOS Release Flow
+
+<!-- agent-hint: the alpha and stable release lifecycle and the version.py block that the publish workflows rewrite. verify: pytest test/ -->
 
 All OVOS packages follow a rolling release model with three channels: **alpha**, **testing**, and **stable**. This document describes the full lifecycle from code change to published package, and separately covers the versioning strategy for gh-automations itself.
 
@@ -47,6 +48,8 @@ Labels are assigned automatically by `conventional-label.yaml` using `bcoe/conve
 | `feat:` | `feature` | **Minor**: `1.2.3a4` → `1.3.0a1` |
 | `fix:` | `fix` | **Build**: `1.2.3a4` → `1.2.4a1` |
 | `chore:`, `docs:`, other | _(none)_ | **Alpha only**: `1.2.3a4` → `1.2.3a5` |
+
+A `workflow_dispatch` run has no pull request. It takes the labels of every pull request that merged to `dev` since the last alpha bump, and the highest bump applies. With no such pull request, only the alpha number goes up. `scripts/unreleased_prs.py` reads the labels.
 
 If the current version is already stable (alpha = 0), an unlabelled bump first increments `BUILD`:
 `1.2.3` → `1.2.4a1` (implemented at `update_version.py:50-52`).
@@ -155,7 +158,7 @@ Constraints use `>=` bounds (e.g. `ovos-utils>=0.3.0`) so users always get the l
 
 Both `release_workflow.yml` and `publish_stable.yml` support `workflow_dispatch` for manual triggering from the GitHub Actions UI. This is useful when:
 - A workflow failed due to a transient error (e.g. PyPI outage)
-- A version bump was needed but the PR was merged without the right labels
+- A version bump was needed but the PR was merged without the right labels: correct the labels, then start the run
 - Testing the release pipeline on a new repo
 
 The `publish_alpha` job in `release_workflow.yml` allows dispatch:

@@ -41,15 +41,60 @@ on:
         type: boolean
         default: false
         description: "Run pre-commit run --all-files (requires .pre-commit-config.yaml)"
+      actionlint:
+        type: boolean
+        default: true
+        description: >
+          Run actionlint over .github/workflows: expression syntax, action
+          inputs, runner labels, job and step shapes. External linters
+          (shellcheck, pyflakes) are off, so a run block's shell style is
+          not judged. A workflow GitHub refuses at parse time fails every
+          push to every branch with no job created and no filter applied
+          (hivemind-test-harness docs-mirror.yml, 60 runs); this catches
+          it on the pull request.
+      actionlint_fail:
+        type: boolean
+        default: true
+        description: >
+          A finding from actionlint fails the job. ruff and pre-commit stay
+          informational; a workflow file GitHub cannot parse is a different
+          class of defect. Set false to report only.
       pr_comment:
         type: boolean
         default: true
         description: "Post a section in the OVOS PR Checks comment on pull_request events"
+      section_key:
+        type: string
+        default: ""
+        description: >
+          Key of the PR comment section. The comment keeps one section per
+          id, so a caller that runs this workflow more than once on one pull
+          request (one ruff_args per package, say) gives each call its own
+          key, or the last call overwrites the section of the others. Empty
+          keeps the historical id "lint"; a value gives "lint-<key>" and the
+          title "Lint (<key>)".
 
 # uv installs into the setup-python interpreter (no venv on the runner)
 env:
   UV_SYSTEM_PYTHON: "1"
   UV_PRERELEASE: ${{ inputs.uv_prerelease }}
+  # The exact actionlint release the fleet lints with. Unpinned, a new
+  # actionlint release changed the verdict of every caller with no change in
+  # any repository (gh-automations#139 review). Renovate moves this pin by
+  # pull request (renovate.json, customManagers); test.yml installs the same
+  # release for the workflow's own tests, and a test keeps the two equal.
+  ACTIONLINT_PY: "actionlint-py==1.7.12.24"
+  # The exact ruff release the fleet reports with, for the same reason. ruff
+  # selects its rules by default, so the release is the rule set, and 0.16.0
+  # widened that default: across 420 callers measured at one moment the
+  # findings went from 10409 to 75711 and 108 went from none to some, with no
+  # commit in any of them (T-5021). Seven LOST a finding, so an unpinned ruff
+  # drops coverage as silently as it adds noise. ruff does not fail this job
+  # (continue-on-error below; only actionlint fails it), so this pin is about
+  # a report people can read, not about a red. Hold the pre-0.16 default set;
+  # Renovate moves this pin by pull request (renovate.json, customManagers),
+  # which is where a rule-set change gets read and priced.
+  RUFF: "ruff==0.15.22"
 
 jobs:
   lint:
@@ -80,13 +125,27 @@ jobs:
 
       - name: Install ruff
         if: ${{ inputs.ruff }}
-        run: uv pip install ruff
+        run: uv pip install "$RUFF"
 
       - name: Run ruff
         if: ${{ inputs.ruff }}
         id: ruff
         run: ruff check ${{ inputs.ruff_args }} --output-format=github
         continue-on-error: true
+
+      - name: Count the files ruff checked
+        # ruff exits 0 for a clean tree and for a ruff_args that matched no
+        # file, and the comment read "no issues" for both. The count tells
+        # them apart (T-2338).
+        if: ${{ inputs.ruff }}
+        id: ruff_files
+        run: |
+          N=$(ruff check ${{ inputs.ruff_args }} --show-files 2>/dev/null | grep -c . || true)
+          echo "ruff matched $N file(s)"
+          echo "count=$N" >> "$GITHUB_OUTPUT"
+          if [ "$N" = "0" ]; then
+            echo "::warning title=ruff checked nothing::ruff_args '${{ inputs.ruff_args }}' matched no file; the lint result is empty, not clean"
+          fi
 
       - name: Install pre-commit
         if: ${{ inputs.pre_commit }}
@@ -98,15 +157,42 @@ jobs:
         run: pre-commit run --all-files
         continue-on-error: true
 
+      - name: Run actionlint
+        if: ${{ inputs.actionlint }}
+        id: actionlint
+        continue-on-error: true
+        run: |
+          uv pip install "$ACTIONLINT_PY"
+          N=$(ls .github/workflows/*.yml .github/workflows/*.yaml 2>/dev/null | wc -l)
+          echo "files=$N" >> "$GITHUB_OUTPUT"
+          if [ "$N" = "0" ]; then
+            echo "no workflow file under .github/workflows"
+            echo "findings=0" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          # -shellcheck= and -pyflakes= turn the external linters off: the
+          # check is the workflow file, not the shell inside it.
+          set +e
+          actionlint -no-color -shellcheck= -pyflakes= 2>&1 | tee /tmp/actionlint-output.txt
+          RC=${PIPESTATUS[0]}
+          set -e
+          FINDINGS=$(grep -cE '^\.github/workflows/[^:]+:[0-9]+:[0-9]+: ' /tmp/actionlint-output.txt || true)
+          echo "findings=$FINDINGS" >> "$GITHUB_OUTPUT"
+          echo "actionlint: $N workflow file(s), $FINDINGS finding(s), exit $RC"
+          exit $RC
+
       - name: Format lint section for PR comment
         if: ${{ inputs.pr_comment && github.event_name == 'pull_request' }}
         run: |
           {
             if [ "${{ inputs.ruff }}" == "true" ]; then
-              if [ "${{ steps.ruff.outcome }}" == "success" ]; then
-                echo "✅ **ruff**: no issues"
+              N="${{ steps.ruff_files.outputs.count }}"
+              if [ "$N" == "0" ]; then
+                echo "⚠️ **ruff**: checked no file (ruff_args matched nothing) — not a clean result"
+              elif [ "${{ steps.ruff.outcome }}" == "success" ]; then
+                echo "✅ **ruff**: no issues in $N file(s)"
               elif [ "${{ steps.ruff.outcome }}" == "failure" ]; then
-                echo "❌ **ruff**: issues found — see job log"
+                echo "❌ **ruff**: issues found in $N file(s) — see job log"
               fi
             fi
             if [ "${{ inputs.pre_commit }}" == "true" ]; then
@@ -116,19 +202,43 @@ jobs:
                 echo "❌ **pre-commit**: hooks failed — see job log"
               fi
             fi
+            if [ "${{ inputs.actionlint }}" == "true" ]; then
+              AF="${{ steps.actionlint.outputs.files }}"; AN="${{ steps.actionlint.outputs.findings }}"
+              if [ "${{ steps.actionlint.outcome }}" == "success" ]; then
+                echo "✅ **actionlint**: $AF workflow file(s), no finding"
+              elif [ "${{ steps.actionlint.outcome }}" == "failure" ]; then
+                echo "❌ **actionlint**: ${AN:-some} finding(s) in $AF workflow file(s) — see job log"
+              fi
+            fi
           } > /tmp/lint-section.md
 
       - name: Post lint section to PR comment
         if: ${{ inputs.pr_comment && github.event_name == 'pull_request' }}
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          SECTION_KEY: ${{ inputs.section_key }}
         run: |
+          # One section per call: two lint jobs on one pull request used to
+          # share the id "lint" and the second overwrote the first (T-2899).
+          if [ -z "$SECTION_KEY" ]; then
+            SECTION_ID="lint"; TITLE="🔍 Lint"
+          else
+            SECTION_ID="lint-$(printf '%s' "$SECTION_KEY" | tr -c 'A-Za-z0-9_-' '-')"
+            TITLE="🔍 Lint ($SECTION_KEY)"
+          fi
           python3 _gh_automations/scripts/update_pr_comment.py \
             --repo "${{ github.repository }}" \
             --pr "${{ github.event.pull_request.number }}" \
-            --section-id "lint" \
-            --title "🔍 Lint" \
+            --section-id "$SECTION_ID" \
+            --title "$TITLE" \
             --content-file /tmp/lint-section.md
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
-      # Lint is informational — it never blocks merges.
+      - name: Fail the job on actionlint findings
+        if: ${{ inputs.actionlint && inputs.actionlint_fail && steps.actionlint.outcome == 'failure' }}
+        run: |
+          echo "::error title=actionlint::a workflow file under .github/workflows has a finding GitHub may refuse at parse time; see the actionlint step"
+          exit 1
+
+      # ruff and pre-commit are informational — they never block merges.
+      # actionlint does, unless actionlint_fail is false (T-2915).
       # Fix the issues at your own pace; the PR Checks comment shows what needs attention.

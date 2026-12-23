@@ -1,24 +1,17 @@
 """
 A green Type Check must prove that mypy read a file.
 
-mypy names the number of source files it read, in one of two lines:
-
-    Success: no issues found in 12 source files
-    Found 3 errors in 2 files (checked 12 source files)
-
-When mypy cannot read its target it names no count:
-
-    Found 1 error in 1 file (errors prevented further checking)
-
-`type-check.yml` extracts that count and fails the job when there is none, so
-an empty mypy output can no longer be reported as a clean type check. These
-tests hold the regex in the workflow to the strings mypy really writes, in
-both directions, and hold the failing step to its gate.
+The job tells three results apart: mypy named the number of source files it
+read; an error in the code stopped mypy before it could name one; or mypy
+found nothing to check. The last one always fails the job. These tests run the
+scripts of the workflow on the output that mypy 2.5.0 writes.
 """
 
 from __future__ import annotations
 
-import re
+import os
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -30,88 +23,110 @@ except ImportError:
 
 
 WORKFLOWS_DIR = Path(__file__).parent.parent / ".github" / "workflows"
-TYPE_CHECK = WORKFLOWS_DIR / "type-check.yml"
-COVERAGE = WORKFLOWS_DIR / "coverage.yml"
+MYPY_LOG = "/tmp/mypy-human.txt"
+SECTION = "/tmp/type-check-section.md"
 
 
-def _steps(workflow: Path, job: str) -> list[dict]:
-    data = yaml.safe_load(workflow.read_text(encoding="utf-8"))
-    return data["jobs"][job]["steps"]
+def _steps(workflow: str, job: str) -> dict[str, dict]:
+    data = yaml.safe_load((WORKFLOWS_DIR / workflow).read_text(encoding="utf-8"))
+    return {step["name"]: step for step in data["jobs"][job]["steps"]}
 
 
-def _step(workflow: Path, job: str, name: str) -> dict:
-    for step in _steps(workflow, job):
-        if step.get("name") == name:
-            return step
-    raise AssertionError(f"no step named {name!r} in {workflow.name}")
+STEPS = _steps("type-check.yml", "type_check")
+NO_FILES_STEP = "Fail job if mypy checked no files"
+
+COUNTED = {
+    "one file": ("Success: no issues found in 1 source file\n", "1"),
+    "many files": ("Success: no issues found in 12 source files\n", "12"),
+    "type error": (
+        'm.py:1:10: error: Incompatible types in assignment (expression has type "str", '
+        'variable has type "int")  [assignment]\nFound 1 error in 1 file (checked 2 source files)\n', "2"),
+}
+STOPPED = {
+    "syntax error": "s.py:2:2: error: Unexpected EOF while parsing  [syntax]\n"
+                    "Found 1 error in 1 file (errors prevented further checking)\n",
+    "duplicate module": 'b/mod.py: error: Duplicate module named "mod" (also at "./a/mod.py")\n'
+                        "b/mod.py: note: Common resolutions include:\n"
+                        "Found 1 error in 1 file (errors prevented further checking)\n",
+}
+NOTHING = {
+    "no output": "",
+    "no python file": "There are no .py[i] files in directory '.'\n",
+    "missing directory": "nope: error: Cannot read file: No such file or directory\n"
+                         "Found 1 error in 1 file (errors prevented further checking)\n",
+    "missing file": "nope.py: error: Cannot read file: No such file or directory\n"
+                    "Found 1 error in 1 file (errors prevented further checking)\n",
+    "missing package": "Can't find package 'nopkg'\n",
+    "missing module": 'mypy: error: Cannot find module "nomod"\n'
+                      "Found 1 error in 1 file (errors prevented further checking)\n",
+    "bad argument": "mypy: error: unrecognized arguments: --bogus\n",
+}
 
 
-def _count_regex() -> re.Pattern[str]:
-    """The regex the workflow itself uses, read out of the workflow."""
-    body = _step(TYPE_CHECK, "type_check", "Count the source files mypy read")["run"]
-    match = re.search(r're\.search\(r"([^"]+)"', body)
-    assert match, "the count step no longer holds a re.search pattern"
-    return re.compile(match.group(1))
+def _run(step: str, tmp_path: Path, raw: str, **env: str) -> None:
+    (tmp_path / "log").write_text(raw)
+    script = STEPS[step]["run"].replace(MYPY_LOG, str(tmp_path / "log")).replace(SECTION, str(tmp_path / "section"))
+    subprocess.run(["bash", "-e", "-c", script], check=True, env={
+        "PATH": f"{Path(sys.executable).parent}:{os.environ['PATH']}",
+        "GITHUB_OUTPUT": str(tmp_path / "output"), **env})
 
 
-# Real mypy 2.3.1 output. Captured by running mypy on a clean file, on a tree
-# with one type error, and on a target that does not exist.
-CLEAN_ONE = "Success: no issues found in 1 source file\n"
-CLEAN_MANY = "Success: no issues found in 12 source files\n"
-WITH_ERRORS = (
-    'pkg/bad.py:2:12: error: Incompatible return value type (got "int", expected "str")'
-    "  [return-value]\nFound 1 error in 1 file (checked 2 source files)\n"
-)
-UNREADABLE_TARGET = (
-    "mypy: error: Cannot read file 'no_such_pkg': No such file or directory\n"
-    "Found 1 error in 1 file (errors prevented further checking)\n"
-)
+def _report(tmp_path: Path, raw: str, outcome: str) -> tuple[dict[str, str], str]:
+    """The outputs of the count step, and the comment section made from them."""
+    _run("Count the source files mypy read", tmp_path, raw)
+    outputs = dict(line.split("=", 1) for line in (tmp_path / "output").read_text().splitlines())
+    _run("Format type check section for PR comment", tmp_path, raw, MYPY_OUTCOME=outcome,
+         MYPY_FILES=outputs["count"], MYPY_STOPPED=outputs["stopped"])
+    return outputs, (tmp_path / "section").read_text()
 
 
-@pytest.mark.parametrize(
-    "raw, expected",
-    [
-        (CLEAN_ONE, "1"),
-        (CLEAN_MANY, "12"),
-        (WITH_ERRORS, "2"),
-    ],
-)
-def test_count_is_read_when_mypy_names_one(raw: str, expected: str) -> None:
-    match = _count_regex().search(raw)
-    assert match and match.group(1) == expected
+@pytest.mark.parametrize("raw, count", COUNTED.values(), ids=COUNTED)
+def test_the_count_is_read_and_shown(tmp_path: Path, raw: str, count: str) -> None:
+    clean = raw.startswith("Success")
+    outputs, section = _report(tmp_path, raw, "success" if clean else "failure")
+    assert outputs == {"count": count, "stopped": "false"}
+    assert section.startswith("✅" if clean else "❌")
+    assert f"in {count} source files" in section
 
 
-@pytest.mark.parametrize("raw", [UNREADABLE_TARGET, "", "\n"])
-def test_no_count_when_mypy_read_nothing(raw: str) -> None:
-    """The case that used to pass as a clean check."""
-    assert _count_regex().search(raw) is None
+@pytest.mark.parametrize("raw", STOPPED.values(), ids=STOPPED)
+def test_an_error_that_stops_mypy_is_a_result(tmp_path: Path, raw: str) -> None:
+    outputs, section = _report(tmp_path, raw, "failure")
+    assert outputs == {"count": "", "stopped": "true"}
+    assert section.startswith("❌ **mypy**: 1 error(s) found before the check could start")
+    assert raw.splitlines()[0] in section
 
 
-def test_the_job_fails_when_no_count_was_found() -> None:
-    step = _step(TYPE_CHECK, "type_check", "Fail job if mypy checked no files")
-    condition = step["if"]
-    assert "steps.mypy_files.outputs.count == ''" in condition
-    assert "steps.mypy_files.outputs.count == '0'" in condition
-    assert "exit 1" in step["run"]
+@pytest.mark.parametrize("raw", NOTHING.values(), ids=NOTHING)
+def test_nothing_to_check_is_not_a_result(tmp_path: Path, raw: str) -> None:
+    outputs, section = _report(tmp_path, raw, "failure")
+    assert outputs == {"count": "", "stopped": "false"}
+    assert section.startswith("⚠️ **mypy**: no source file was checked")
 
 
-def test_that_failure_is_not_gated_on_fail_on_errors() -> None:
-    """A job that read no file is a misconfiguration, not a type error."""
-    step = _step(TYPE_CHECK, "type_check", "Fail job if mypy checked no files")
-    assert "fail_on_errors" not in step["if"]
+def test_only_nothing_to_check_always_fails_the_job() -> None:
+    """fail_on_errors gates type errors, not a target that does not exist."""
+    assert STEPS[NO_FILES_STEP]["if"] == (
+        "${{ steps.mypy_files.outputs.count == '' && steps.mypy_files.outputs.stopped != 'true' }}")
+    assert "exit 1" in STEPS[NO_FILES_STEP]["run"]
+    assert "inputs.fail_on_errors" in STEPS["Fail job if mypy found errors"]["if"]
+
+
+def test_the_helper_scripts_are_not_checked() -> None:
+    """The default target "." covers the workspace, so the checkout of the
+    helper scripts must not be there when mypy runs."""
+    names = list(STEPS)
+    assert names.index("Run mypy") < names.index("Checkout gh-automations scripts") \
+        < names.index("Post type check section to PR comment")
 
 
 def test_the_human_run_keeps_the_summary_line() -> None:
-    """--no-error-summary suppresses the only line that holds the count."""
-    body = _step(TYPE_CHECK, "type_check", "Run mypy")["run"]
-    human = [l for l in body.splitlines() if "mypy-human.txt" in l or "--show-column-numbers" in l]
-    assert human, "the human-readable mypy invocation is gone"
-    # The json invocation may keep it; the invocations that feed the count and
-    # the exit code may not.
-    assert body.count("--no-error-summary") == 1
+    """--no-error-summary drops the only line that holds the count. Only the
+    JSON run may have it."""
+    assert STEPS["Run mypy"]["run"].count("--no-error-summary") == 1
 
 
 def test_coverage_says_advisory_when_no_minimum_is_set() -> None:
-    body = _step(COVERAGE, "coverage", "Format coverage section for PR comment")["run"]
+    body = _steps("coverage.yml", "coverage")["Format coverage section for PR comment"]["run"]
     assert "advisory — no minimum set, nothing enforced" in body
     assert '"✅" if total >= 80' not in body, "a tick states a verdict no threshold reached"

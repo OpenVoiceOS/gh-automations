@@ -1,5 +1,6 @@
-
 # Reusable Workflow Reference
+
+<!-- agent-hint: inputs, defaults, jobs and outputs of each reusable workflow; the source of truth is the workflow_call block of each file in .github/workflows/. verify: pytest test/ -->
 
 All reusable workflows are in `.github/workflows/` and are called via:
 
@@ -48,7 +49,7 @@ Runs on PR merge to `dev`. Bumps the version, optionally updates changelog and c
 
 | Job | Condition | Description |
 |-----|-----------|-------------|
-| `bump_version` | `merged == true && not a skipped bot \|\| workflow_dispatch` | Determines bump type from PR labels, calls `update_version.py`, commits and pushes to `branch` via `git-auto-commit-action@v5`. Skips PRs from `allcontributors[bot]` and `pre-commit-ci[bot]` when `skip_bot_prs: true`. |
+| `bump_version` | `merged == true && not a skipped bot \|\| workflow_dispatch` | Determines bump type from PR labels, or on `workflow_dispatch` from the labels of the PRs merged since the last alpha, calls `update_version.py`, commits and pushes to `branch` via `git-auto-commit-action@v5`. Skips PRs from `allcontributors[bot]` and `pre-commit-ci[bot]` when `skip_bot_prs: true`. |
 | `update_changelog` | `update_changelog: true` + `bump_version` succeeded | Calls `github-changelog-generator-action@v2.3`, commits result |
 | `tag_prerelease` | `publish_prerelease: true` + `bump_version` succeeded | Creates GitHub pre-release via `ncipollo/release-action@v1` |
 
@@ -176,12 +177,14 @@ Runs build, install, and optionally tests across a configurable matrix of Python
 | Input | Type | Default | Description |
 |-------|------|---------|-------------|
 | `runner` | string | `ubuntu-latest` | Runner label |
-| `python_versions` | string | `'["3.10", "3.11", "3.12", "3.13", "3.14"]'` | JSON array of Python versions to test against |
+| `python_versions` | string | `'["3.11", "3.12", "3.13", "3.14"]'` | JSON array of Python versions to test against |
 | `system_deps` | string | `""` | Extra apt packages to install before building (space-separated). Base packages `python3-dev libssl-dev` are always installed. |
 | `install_extras` | string | `""` | pip extras appended when installing the built wheel, e.g. `test` or `dev,test` |
 | `test_path` | string | `""` | Path passed to pytest after install. Leave empty to skip test execution (build/install verification only). |
 | `pytest_args` | string | `""` | Extra arguments appended to the pytest invocation, e.g. `--capture=tee-sys` to keep a crashing test's output visible. Same name and meaning as on `channel-compat.yml`. |
 | `test_env` | string | `""` | Extra environment variables for the test step, as newline-separated `KEY=value` pairs, e.g. `PYTHONFAULTHANDLER=1` and `RUST_BACKTRACE=full` to surface a native crash's traceback instead of a bare `Fatal Python error: Aborted`. Appended to `$GITHUB_ENV` before the test step runs. |
+| `test_timeout_minutes` | number | `30` | Time limit of the test job in minutes, for each Python version. It covers the install, the build and the tests. Raise it for a long test suite, so that GitHub does not cancel the job before it ends. |
+| `extra_test_command` | string | `""` | Command run after the test step, in the repository root, once per Python version (a benchmark, a smoke script). A non-zero exit fails the version. Empty skips it. |
 | `pr_comment` | boolean | `true` | Post a `🔨 Build Tests` section to the OVOS PR Checks comment. Only fires on `pull_request` events. |
 | `package_name` | string | `""` | Package name for the channel compatibility check. If empty, auto-reads from `pyproject.toml`/`setup.py`. Both `package_name` and `version_file` must resolve for the channel check to run. |
 | `version_file` | string | `""` | Path to `version.py` in the calling repo (relative to repo root). If empty, auto-detects. Needed for the channel compatibility check. |
@@ -194,7 +197,7 @@ Runs build, install, and optionally tests across a configurable matrix of Python
 
 | Job | Description |
 |-----|-------------|
-| `post_build_report` | Runs after the matrix, only on PR events with `pr_comment: true`. Downloads all result artifacts, runs the channel compatibility check, formats and posts the `section:build` PR comment. |
+| `post_build_report` | Runs after the matrix, only on PR events with `pr_comment: true`. It also runs when a build fails, but not when the run is cancelled. Downloads all result artifacts, runs the channel compatibility check, formats and posts the `section:build` PR comment. |
 
 ### Channel compatibility check
 
@@ -215,7 +218,7 @@ jobs:
     uses: OpenVoiceOS/gh-automations/.github/workflows/build-tests.yml@dev
     secrets: inherit
     with:
-      python_versions: '["3.10", "3.11", "3.12"]'
+      python_versions: '["3.11", "3.12"]'
       install_extras: 'test'
       test_path: 'test/'
       package_name: 'my-package'
@@ -360,11 +363,11 @@ Plugin Info:
 - Name: ovos-tts-plugin-example
 - Version: 1.2.3a4
 - Description: Example TTS plugin for OVOS
-- Requires Python: >=3.10
+- Requires Python: >=3.11
 OPM Detection:
 | Type | Wheel OPM | Editable OPM | Requires Python |
 |------|-----------|--------------|-----------------|
-| tts  | ✅        | ✅           | ✅ >=3.10       |
+| tts  | ✅        | ✅           | ✅ >=3.11       |
 ```
 
 **Entry Point Validation**: one row per named entry point (supports packages that register multiple entry points per type, e.g. a multi-voice TTS):
@@ -408,6 +411,67 @@ jobs:
 
 ---
 
+## `golden-utterances.yml`
+
+**File:** `.github/workflows/golden-utterances.yml`
+**Trigger:** `workflow_call` from a skill repository.
+
+One runner for every skill's golden-utterance corpus, `ovoscope golden`
+(ovoscope 1.10.0a1 and later). The workflow installs the skill editable
+with its extra and ovoscope at the floor, reads the skill id from the
+installed metadata (the entry point in group `ovos.plugin.skill` or
+`opm.skill` of the distribution installed from the checkout; no parse of
+`pyproject.toml` or `setup.py`, so the skill template's `URL.split()`
+names work), and runs the corpus: one MiniCroft per locale, the
+loaded skill's `root_dir` asserted to be the checkout, every row fired with
+a Session in the row's `lang`, the fired intent read back from the bus.
+The scoreboard and the predictions are an artifact and a job summary.
+
+### Inputs
+
+| Input | Default | What it does |
+| --- | --- | --- |
+| `rows` | `test/end2end/golden_utterances*.jsonl` | glob(s) of the golden files, space-separated |
+| `skill_extra` | `test` | the extra installed with the skill; it must carry the pipeline plugins the corpus needs |
+| `pipeline` | `""` | what `ovoscope golden --pipeline` receives: a named preset (`repo`, `m2v-prototype`, `m2v-dual`, resolved by the command) or an explicit comma-separated list of pipeline plugin ids. Empty is MiniCroft's lean default, which includes the stop pipeline; a skill whose own runner named a pipeline names it here (parrot: 11 rows go to the stop pipeline without it). A preset needs the ovoscope release that ships it: raise `ovoscope_floor` with it |
+| `locales` | `""` | comma-separated lang list; empty runs every locale in the rows |
+| `python_versions` | `["3.11"]` | JSON list, one job each |
+| `ovoscope_floor` | `1.10.0a1` | the ovoscope release floor |
+| `runner`, `system_deps`, `uv_prerelease`, `timeout_per_utterance` | as the other workflows | |
+
+### Exit codes
+
+`0` every row matched. `1` a miss (the summary names each). `2` no rows
+matched the glob. `3` the loaded skill is not this checkout (an installed
+copy shadows it). `4` every row is `needs_manual`.
+
+### Typical usage
+
+```yaml
+name: Golden Utterances
+on:
+  pull_request:
+    branches: [dev]
+  workflow_dispatch:
+jobs:
+  golden:
+    uses: OpenVoiceOS/gh-automations/.github/workflows/golden-utterances.yml@dev
+    secrets: inherit
+    with:
+      skill_extra: test
+      pipeline: ovos-padatious-pipeline-plugin-high,ovos-padacioso-pipeline-plugin-high,ovos-padacioso-pipeline-plugin-medium,ovos-padacioso-pipeline-plugin-low
+```
+
+### Notes
+
+- An empty `pipeline` prints a `::warning` on the run step, so a caller
+  that forgot it sees why rows went to the stop pipeline.
+- The per-repo runner files (`test/end2end/test_golden_utterances*.py`)
+  are what this replaces; a repository deletes them when it adds the
+  caller and keeps the `.jsonl` rows.
+- Plan and inventory: `knowledge/wiki/plans/golden-utterances-shared-workflow.md`.
+
+
 ## `ovoscope.yml`
 
 Runs ovoscope end-to-end skill tests on a **single Python version**. Installs the skill with its test extras (which must include `ovoscope`), executes pytest against the end-to-end test directory, and posts a `🔌 Skill Tests (ovoscope)` section to the OVOS PR Checks comment.
@@ -438,6 +502,9 @@ Tests that use a missing pipeline are **skipped** (via `is_pipeline_available()`
 | `require_padatious` | boolean | `false` | Fail CI if `ovos-padatious-pipeline-plugin` is not installed. When `false`, Padatious tests are skipped if absent (requires `swig`). |
 | `require_m2v` | boolean | `false` | Fail CI if `ovos-m2v-pipeline` is not installed. When `false`, M2V tests are skipped if absent. |
 | `pr_comment` | boolean | `true` | Post a `🔌 Skill Tests (ovoscope)` section to the OVOS PR Checks comment. Only fires on `pull_request` events. |
+| `test_timeout` | number | `600` | Seconds a single test may take before pytest-timeout fails it. Above the measured cold Padatious compile (486 s for 37 intents), so a slow first boot is not read as a hang. Needs `timeout_minutes` of 16 or more: the step ceiling is `timeout_minutes` minus five, and a lower ceiling cuts the step before any per-test timeout fires. |
+| `intent_cache` | boolean | `true` | Restore and save the Padatious intent cache between runs. A measured two-skill boot took 486 s cold and 21 s warm. |
+| `intent_cache_lang` | string | `en-US` | The locale the cache key names. A repository that tests another locale names it here and does not share a key with the en-US runs. |
 
 ### Jobs
 
@@ -513,6 +580,32 @@ To require Padatious (C extension: add `swig` to system_deps):
 
 End-to-end tests pay a skill-training startup cost controlled by `OVOSCOPE_TRAINED_TIMEOUT` (default 180 seconds). Individual tests should set a `@pytest.mark.timeout()` marker with a value at least 120 seconds greater than the timeout ceiling to avoid premature expiration during training. The same floor applies to a repository-wide pytest timeout set in `pytest.ini`, `pyproject.toml`, or `setup.cfg` via the `timeout` key from pytest-timeout. A global timeout below the ceiling plus 120 seconds will cause every unmarked end-to-end test to expire under coverage instrumentation. With the default 180-second training wait, a global pytest timeout must be at least 300 seconds.
 
+
+### The Padatious intent cache
+
+Padatious compiles every intent with FANN the first time it sees it. A
+measured two-skill MiniCroft with 37 intents took 486 seconds on a cold cache
+and 21 seconds warm, from 388 files and 2.3 MB under
+`$XDG_DATA_HOME/mycroft/intent_cache/en-US`.
+
+The workflow pins `XDG_DATA_HOME` into the workspace and caches that
+directory with `actions/cache`. The key names the runner, the Python version,
+`intent_cache_lang`, the installed `ovos-padatious` version and a hash of
+every `.intent` and `.entity` file in the checkout and in `site-packages`.
+Padatious keeps a `.hash` beside every `.net`, so a restore from an older key
+retrains only the intents whose text moved and reuses the rest. That holds for
+the same engine, which is why the restore-key prefix stops at the
+`ovos-padatious` version and there is no version-less one. Padatious salts
+that hash with `splitext(ovos_padatious.__version__)[0]`, which truncates the
+version to major.minor, so the salt does not move across a patch or an alpha
+and Padatious cannot tell those engines' nets apart. An engine upgrade
+therefore misses the cache and pays one full cold compile, rather than
+loading nets the previous engine trained.
+
+Set `intent_cache: false` to switch it off. The cache step is also skipped
+when `ovos-padatious` is absent or the tree holds no `.intent` file, because
+then nothing writes the directory.
+
 ---
 
 ## `coverage.yml`
@@ -543,6 +636,7 @@ For deploying HTML coverage reports to GitHub Pages, see [`coverage-pages.yml`](
 | `install_extras` | string | `""` | Extra uv install arguments run AFTER the package install (e.g. `-r requirements/test.txt`, a git URL override) |
 | `test_path` | string | `test/` | Path passed to pytest |
 | `coverage_source` | string | `.` | `--cov=<value>`: set to your package directory (e.g. `ovos_core`) to measure only your own code |
+| `timeout_minutes` | number | `45` | Job timeout in minutes. Raise it for a long test suite so the run is not cancelled before it finishes. |
 | `min_coverage` | number | `0` | Minimum total coverage %. Job fails if below threshold. `0` = disabled. |
 | `pr_comment` | boolean | `true` | Post a `📊 Coverage` section to the shared OVOS PR Checks comment. Only fires on `pull_request` events. |
 | `artifact_name` | string | `coverage-report` | Name of the uploaded coverage XML artifact |
@@ -687,17 +781,23 @@ OVOS packages are Apache 2.0. To preserve this as a universal donor license:
 
 ### Inputs
 
+<!-- inputs:license-check.yml -->
 | Input | Type | Default | Description |
-|-------|------|---------|-------------|
+|---|---|---|---|
+| `gh_automations_ref` | string | `dev` | Branch or sha of OpenVoiceOS/gh-automations to take the helper scripts from. A caller testing a gh-automations branch passes that branch here so the scripts match the workflow it calls. |
+| `uv_prerelease` | string | `allow` | uv prerelease resolution mode (allow \| if-necessary \| explicit \| disallow). Defaults to "allow": the OVOS ecosystem ships pre-1.0 alphas and relies on prerelease floor-pins resolving the way pip did. |
 | `runner` | string | `ubuntu-latest` | Runner label |
 | `python_version` | string | `3.14` | Python version |
-| `install_extras` | string | `""` | pip extras to install alongside the package, e.g. `[extras,linux]` |
-| `system_deps` | string | `""` | Extra `apt-get` packages beyond the base `python3-dev libssl-dev` |
-| `exclude_packages` | string | `""` | PCRE regex of package names to exclude from the check |
-| `exclude_licenses` | string | `^Mozilla Public License.*` | PCRE regex of license identifiers to exclude. Default allows MPL. |
-| `fail_licenses` | string | `StrongCopyleft,NetworkCopyleft,WeakCopyleft,Other,Error` | Comma-separated license categories that cause failure. See policy table above. |
-| `warn_only` | boolean | `false` | When true, report violations in the PR comment but do NOT fail the job. Useful for repos in transition. |
-| `pr_comment` | boolean | `true` | Post a `⚖️ License Check` section to the shared OVOS PR Checks comment. Only fires on `pull_request` events. |
+| `install_extras` | string | `""` | Extra dependencies to install. Accepts a bare extras name ('dev'), a bracketed list ('[dev,linux]'), a full target ('.[dev]'), or raw pip arguments ('-r requirements/test.txt'). |
+| `system_deps` | string | `""` | Extra apt packages beyond python3-dev and libssl-dev |
+| `exclude_packages` | string | `""` | PCRE regex of repo-specific package names to exclude, unioned with the central whitelist (docs/license-whitelist.md) and the package under test (auto-derived from pyproject.toml/setup.py). Leave empty to use the central whitelist plus self-exclusion only. Example: '^my-internal-pkg$'. |
+| `exclude_licenses` | string | `^Mozilla Public License.*` | PCRE regex of license identifiers to exclude. Default allows MPL (file-level copyleft, safe as library). |
+| `fail_licenses` | string | `StrongCopyleft,NetworkCopyleft,WeakCopyleft,Other,Error` | Comma-separated license categories that cause the check to fail. Valid values: StrongCopyleft, NetworkCopyleft, WeakCopyleft, Copyleft (all three), Permissive, Other, Error. Default enforces the OVOS universal donor policy (Apache 2.0). |
+| `warn_only` | boolean | `false` | When true, report license violations in the PR comment but do NOT fail the job. Useful for repos in transition or where a violation needs review before fixing. |
+| `pr_comment` | boolean | `true` | Post a section in the shared 'OVOS PR Checks' comment on the PR. Only runs when the workflow is triggered by a pull_request event. |
+| `deny_no_metadata` | string | `""` | Comma-separated package names that ship no licence metadata but whose PyPI history a maintainer has read and confirmed carries a forbidden licence. Such a package fails the hard check instead of being excluded as a WARN, without editing this shared workflow. |
+| `wheel_licences` | string | `warn` | Check that the License-Expression and License-File of the built wheel list the licence files and the large data folders that the wheel ships (scripts/check_wheel_licences.py). "fail" fails the job, "warn" reports only, "off" skips the job. Exceptions go in the caller's pyproject.toml, [tool.wheel-licence-check.allow], one path with a reason each. |
+<!-- /inputs -->
 
 ### PR comment content
 
@@ -707,6 +807,28 @@ The comment includes:
 - License distribution summary (e.g. `42× MIT, 18× Apache Software License, ...`)
 - Full per-package breakdown in a collapsible `<details>` table with columns: Package, Version, License, URL. Packages with violations are flagged with ⚠️.
 - Policy footnote
+
+### Wheel licences
+
+The `wheel_licences` job builds the wheel of the caller (`uv build --wheel`) and runs `scripts/check_wheel_licences.py` on it. The job reads `License-Expression` and `License-File` from the wheel `METADATA`. It finds a problem when:
+
+1. A licence file in the wheel (`LICENSE*`, `LICENCE*`, `NOTICE*`, `COPYING*`) names a licence (an SPDX id or a Creative Commons name) that `License-Expression` does not list.
+2. The wheel ships a licence file that `License-File` does not list.
+3. A folder holds a data file of more than 200 kB, and no licence file is in that folder or in a parent folder.
+
+For a src layout, rule 2 also accepts a License-File entry. The copy under `.dist-info/licenses/` must have the same content as the package file.
+
+The `wheel_licences` input sets the result. `warn` (the default) gives a warning annotation and a job summary, and the job passes. `fail` fails the job. `off` skips the job. A wheel that does not build gives the same result as a problem: a warning in `warn` mode.
+
+A caller allows an exception in its `pyproject.toml`, one path with a reason each:
+
+```toml
+[tool.wheel-licence-check.allow]
+"pkg/_thirdparty/x/LICENSE-CC-BY-4.0.txt" = "covers model files that download at run time; the wheel has none"
+"pkg/data/own" = "data written by the authors of the package, under the package licence"
+```
+
+A licence file key stops rules 1 and 2 for that file. A folder key stops rule 3 for that folder and its sub-folders. A key that matches no file in the wheel is a problem, so a stale entry cannot stay.
 
 ### Typical usage
 
@@ -731,7 +853,9 @@ jobs:
 
 ## `pip-audit.yml`
 
-Scans installed dependencies for known CVEs using [`pypa/gh-action-pip-audit`](https://github.com/pypa/gh-action-pip-audit). Optionally uploads a SARIF report to GitHub's Security tab.
+Scans installed dependencies for known CVEs with `pip-audit`. The job warns and never fails. A finding shows in four places. One `::warning` annotation per vulnerability. A table in the job summary. The same table in the shared PR comment. A SARIF alert in the Security tab. The job's check stays green in every case. A caller that wants a finding to block a merge reads the Security tab or the annotations.
+
+A package that `pip-audit` could not resolve is a finding of its own. `pip-audit` writes a `skip_reason` for that package, exits 0, and says nothing else about it. The job gives the package a warning annotation and a row in the summary table, and it uploads no SARIF. Code scanning keeps one analysis per `(ref, category)` and the last upload wins, so an analysis that leaves a package out closes the alerts of that package. The Security tab keeps its last complete analysis instead. A report that does not parse, and a report with no finding from an audit step that failed, upload nothing for the same reason.
 
 **Source:** `.github/workflows/pip-audit.yml`
 
@@ -744,9 +868,10 @@ Scans installed dependencies for known CVEs using [`pypa/gh-action-pip-audit`](h
 | `install_extras` | string | `""` | pip extras to install |
 | `system_deps` | string | `""` | Extra `apt-get` packages beyond `python3-dev` |
 | `ignore_vulns` | string | `GHSA-r9hx-vwmv-q579` | Newline-separated GHSA IDs to ignore. Default ignores GHSA-r9hx-vwmv-q579 (setuptools path traversal: dev-only, not exploitable at OVOS runtime). |
-| `warn_only` | boolean | `false` | When true, report vulnerabilities in the PR comment but do NOT fail the job. Useful for repos that want visibility without blocking merges. |
+| `warn_only` | boolean | `true` | Kept so existing callers keep parsing. The job never fails on a finding, whatever this says. |
 | `pr_comment` | boolean | `true` | Post a `🔒 Security (pip-audit)` section to the shared OVOS PR Checks comment. Only fires on `pull_request` events. |
-| `upload_sarif` | boolean | `true` | Upload a SARIF report to GitHub's Security tab (Code scanning alerts). Requires the repo to have GitHub Advanced Security enabled, or be public. Uses `github/codeql-action/upload-sarif@v3`. `continue-on-error: true` so the job does not fail for private repos without GHAS. |
+| `upload_sarif` | boolean | `true` | Upload a SARIF report to GitHub's Security tab (Code scanning alerts). Requires the repo to have GitHub Advanced Security enabled, or be public. Uses `github/codeql-action/upload-sarif@v4`. `continue-on-error: true` so the job does not fail for private repos without GHAS. |
+| `sarif_category` | string | `pip-audit` | Code scanning category of the SARIF upload, and the key of the PR comment section. A caller that runs the workflow more than once on one ref gives each call its own category. Without that, the last call deletes the alerts and overwrites the table of the others. The default keeps the section id `security`. Another value gives `security-<category>` and the title `🔒 Security (pip-audit: <category>)`. |
 
 ### Typical usage
 
@@ -1130,7 +1255,7 @@ Runs an install matrix across Python versions and install modes (regular + edita
 |-------|------|---------|-------------|
 | `runner` | string | `ubuntu-latest` | Runner label |
 | `package_name` | string | `""` | Package name for the channel compatibility check |
-| `python_versions` | string | `'["3.10", "3.11", "3.12", "3.13", "3.14"]'` | JSON array of Python versions |
+| `python_versions` | string | `'["3.11", "3.12", "3.13", "3.14"]'` | JSON array of Python versions |
 | `version_file` | string | `""` | Path to `version.py` for the channel compatibility check |
 | `install_modes` | string | `'["regular", "editable"]'` | JSON array of install modes |
 | `install_extras` | string | `""` | pip extras to install |
@@ -1177,6 +1302,44 @@ The job exits non-zero only when `ovos-spec-lint` reports errors. Use `strict: t
 
 ---
 
+## `markdown-check.yml`
+
+Two blocking jobs for a repository whose content is Markdown: `markdownlint` runs markdownlint-cli2 on every Markdown file, and `links` runs lychee on every link those files carry. A specification set, a documentation tree or a blog has no other check, so its pull requests wait on these two.
+
+**Source:** `.github/workflows/markdown-check.yml`
+
+### Inputs
+
+| Input | Type | Default | Description |
+|-------|------|---------|-------------|
+| `runner` | string | `ubuntu-latest` | Runner label |
+| `globs` | string | `**/*.md` | Space-separated markdownlint-cli2 globs |
+| `markdownlint_config` | string | `""` | Path to a markdownlint-cli2 configuration file. Empty: markdownlint-cli2 reads `.markdownlint-cli2.*` at the repository root, or uses its built-in defaults |
+| `lychee_args` | string | `--no-progress --accept 200..=299,403,429 --timeout 20 --max-retries 2 .` | Arguments for lychee. 403 and 429 count as reachable |
+| `lychee_fail` | boolean | `true` | Fail the `links` job on a dead link |
+| `lychee_fail_if_empty` | boolean | `false` | Fail the `links` job when lychee finds no link at all. lychee-action fails on that by default |
+
+Both jobs run with `permissions: contents: read`. Neither job writes, and the `links` token reaches a third-party action.
+
+### Typical usage
+
+```yaml
+name: Markdown Check
+on:
+  pull_request:
+    branches: [dev]
+  push:
+    branches: [dev]
+  workflow_dispatch:
+jobs:
+  markdown:
+    uses: OpenVoiceOS/gh-automations/.github/workflows/markdown-check.yml@dev
+```
+
+Put the rule set in `.markdownlint-cli2.jsonc` at the repository root. A specification repository disables the line-length rule (`MD013`) and inline HTML (`MD033`); a heading that ends in a colon is a style choice, so `MD026` goes too.
+
+---
+
 ## `notify-matrix.yml`
 
 Sends a message to the OVOS Matrix channel. Uses [`fadenb/matrix-chat-message`](https://github.com/fadenb/matrix-chat-message).
@@ -1220,11 +1383,12 @@ The following workflows post their results as named sections in a **single share
 | `repo-health.yml` | `health` | `📋 Repo Health` |
 | `repo-health.yml` | `welcome` | `👋 Welcome` (first-time contributors only) |
 | `release-preview.yml` | `release` | `🏷️ Release Preview` |
-| `pip-audit.yml` | `security` | `🔒 Security (pip-audit)` |
+| `pip-audit.yml` | `security`, or `security-<sarif_category>` | `🔒 Security (pip-audit)`, or `🔒 Security (pip-audit: <sarif_category>)` |
 
 | Workflow | Section ID | Section title |
 |----------|-----------|---------------|
 | `license-check.yml` | `license` | `⚖️ License Check` |
+| `license-check.yml` | `wheel-licences` | `📦 Wheel licences` |
 | `python-support.yml` | `python_support` | `🐍 Python Support` |
 | `build-tests.yml` | `build` | `🔨 Build Tests` |
 | `opm-check.yml` | `opm` | `🔌 Plugin Detection` |
@@ -1350,6 +1514,16 @@ Bump rules (implemented at `scripts/update_version.py:37-52`):
 | `build` | `BUILD += 1`, `ALPHA = 1` |
 | `alpha` | `ALPHA += 1`; if currently stable (`ALPHA == 0`): `BUILD += 1` first |
 
+### `scripts/unreleased_prs.py`
+
+Prints the labels of the pull requests that merged to a branch since the last alpha bump, as a JSON array. `publish-alpha.yml` reads the bump of a `workflow_dispatch` run from it. It reads the newest 100 commits. Needs `gh` and `GH_TOKEN`.
+
+```
+python scripts/unreleased_prs.py --repo OpenVoiceOS/ovos-utils --branch dev
+```
+
+---
+
 ### `scripts/remove_alpha.py`
 
 Sets `VERSION_ALPHA = 0` in a `version.py` file (declares stable).
@@ -1461,6 +1635,160 @@ usage: update_pr_comment.py \
     --content-file /tmp/section.md
 environment: GITHUB_TOKEN   (required)
 ```
+
+---
+
+## `docs-check.yml`
+
+Checks that the required docs files exist at the repo root, and optionally runs markdownlint-cli2. It writes a Docs section in the shared PR comment. It does not block a merge unless `fail_on_missing: true`.
+
+### Inputs
+
+<!-- inputs:docs-check.yml -->
+| Input | Type | Default | Description |
+|---|---|---|---|
+| `gh_automations_ref` | string | `dev` | Branch or sha of OpenVoiceOS/gh-automations to take the helper scripts from. A caller testing a gh-automations branch passes that branch here so the scripts match the workflow it calls. |
+| `runner` | string | `ubuntu-latest` |  |
+| `required_files` | string | `README.md` | Comma-separated list of files that must exist at the repo root. Checked with a simple exists() test — no content validation. |
+| `markdownlint` | boolean | `false` | Run markdownlint-cli2 on *.md files. Requires Node.js (available on ubuntu-latest runners). Results are reported in the PR comment but never block merges regardless of fail_on_missing. |
+| `markdownlint_config` | string | `""` | Path to a markdownlint config file (e.g. '.markdownlint.json'). If empty, markdownlint-cli2 uses its built-in defaults. |
+| `fail_on_missing` | boolean | `false` | When true, the job fails if any required file is absent. Default is false — docs check is informational. |
+| `docs_standard` | boolean | `false` | Check README.md and docs/ against the OVOS docs standard with scripts/check_docs_standard.py: agent hints, page footers, agent scratch files and relative links. Informational unless fail_on_standard is true. |
+| `hf_space` | string | `""` | The owner/name of the Hugging Face Space that demonstrates the repository. With docs_standard, the README must link it. |
+| `fail_on_standard` | boolean | `false` | When true, the job fails if the docs standard check has a finding. |
+| `pr_comment` | boolean | `true` | Post a 📚 Docs section in the shared OVOS PR Checks comment. Only runs when the workflow is triggered by a pull_request event. |
+<!-- /inputs -->
+
+## `intent-case-tests.yml`
+
+Measures intent-routing accuracy with the ovoscope intent-case files (`cases/<lang>/*.intent.test`). It runs one matrix job for each language in `langs`. Use `ovoscope.yml` for the general end-to-end suite.
+
+### Inputs
+
+<!-- inputs:intent-case-tests.yml -->
+| Input | Type | Default | Description |
+|---|---|---|---|
+| `gh_automations_ref` | string | `dev` | Branch or sha of OpenVoiceOS/gh-automations to take the helper scripts from. A caller testing a gh-automations branch passes that branch here so the scripts match the workflow it calls. |
+| `uv_prerelease` | string | `allow` | uv prerelease resolution mode (allow \| if-necessary \| explicit \| disallow). Defaults to "allow": the OVOS ecosystem ships pre-1.0 alphas and relies on prerelease floor-pins resolving the way pip did. |
+| `runner` | string | `ubuntu-latest` |  |
+| `python_version` | string | `3.11` |  |
+| `system_deps` | string | `""` | Extra apt packages to install before testing (space-separated) |
+| `install_extras` | string | `test` | Extra dependencies used when installing the package; must pull in ovoscope. Accepts a bare extras name ('test'), a bracketed list ('[dev,test]'), a full target ('.[test]'), or raw pip arguments ('-r requirements/test.txt'). |
+| `test_path` | string | `test/end2end/` | Path passed to pytest. Default `test/end2end/` collects the whole end2end suite; ovoscope's intent-case auto-discovery picks up the shim file (`ovoscope_intent_cases = {...}`) inside it. |
+| `require_adapt` | boolean | `false` |  |
+| `require_padatious` | boolean | `false` |  |
+| `require_m2v` | boolean | `false` |  |
+| `require_nebulento` | boolean | `false` |  |
+| `require_palavreado` | boolean | `false` |  |
+| `pre_release` | boolean | `false` | Install ovoscope and every required pipeline plugin from its GitHub `dev` branch instead of PyPI. |
+| `pr_comment` | boolean | `true` | Post a '🎯 Intent-Case Accuracy' section per shard in the OVOS PR Checks comment (only on pull_request). |
+| `langs` | string | `["all"]` | JSON array of language tags. One matrix job per lang. Each shard passes `-k '<slug>'` to pytest (slug = lang.replace('-', '_')) so only tests whose nodeid contains that slug run there. Pass the skill's locale list verbatim, e.g. '["en-US", "de-DE", "pt-PT"]'. The default `["all"]` runs the entire suite in a single job. |
+| `accuracy_baseline` | string | `""` | Path (relative to the skill repo root) of a previously-saved intent-accuracy report JSON. When supplied, the run fails on each case that passed in the baseline and fails in this run. |
+| `accuracy_tolerant` | boolean | `false` | Downgrade individual case failures to xfail. Only the aggregate gate (accuracy_min / regression list) can block the session. |
+| `accuracy_min` | string | `""` | Minimum overall pass rate (0.0-1.0). Fails the shard when the observed rate is below this value. |
+<!-- /inputs -->
+
+## `lint.yml`
+
+Runs ruff, pre-commit and actionlint, and writes the results in the shared PR comment. `ruff` and `actionlint` are on by default; `pre_commit` is off. With `actionlint_fail: true` (the default), an actionlint finding fails the job.
+
+### Inputs
+
+<!-- inputs:lint.yml -->
+| Input | Type | Default | Description |
+|---|---|---|---|
+| `gh_automations_ref` | string | `dev` | Branch or sha of OpenVoiceOS/gh-automations to take the helper scripts from. A caller testing a gh-automations branch passes that branch here so the scripts match the workflow it calls. |
+| `uv_prerelease` | string | `allow` | uv prerelease resolution mode (allow \| if-necessary \| explicit \| disallow). Defaults to "allow": the OVOS ecosystem ships pre-1.0 alphas and relies on prerelease floor-pins resolving the way pip did. |
+| `runner` | string | `ubuntu-latest` |  |
+| `python_version` | string | `3.11` |  |
+| `ruff` | boolean | `true` | Run ruff check |
+| `ruff_args` | string | `. --exclude _gh_automations` | Arguments passed to ruff check (e.g. '. --select E,F'). Default excludes _gh_automations/, which is where other reusable workflows in this repo check themselves out as a sibling for PR comment scripts. Without this exclude, consumers see ruff errors from this repo's own scripts in their skill PRs. |
+| `pre_commit` | boolean | `false` | Run pre-commit run --all-files (requires .pre-commit-config.yaml) |
+| `actionlint` | boolean | `true` | Run actionlint over .github/workflows: expression syntax, action inputs, runner labels, job and step shapes. External linters (shellcheck, pyflakes) are off, so a run block's shell style is not judged. A workflow GitHub refuses at parse time fails every push to every branch with no job created and no filter applied (hivemind-test-harness docs-mirror.yml, 60 runs); this catches it on the pull request. |
+| `actionlint_fail` | boolean | `true` | A finding from actionlint fails the job. ruff and pre-commit stay informational; a workflow file GitHub cannot parse is a different class of defect. Set false to report only. |
+| `pr_comment` | boolean | `true` | Post a section in the OVOS PR Checks comment on pull_request events |
+| `section_key` | string | `""` | Key of the PR comment section. The comment keeps one section per id, so a caller that runs this workflow more than once on one pull request (one ruff_args per package, say) gives each call its own key, or the last call overwrites the section of the others. Empty keeps the historical id "lint"; a value gives "lint-<key>" and the title "Lint (<key>)". |
+<!-- /inputs -->
+
+---
+
+## `locale-lint.yml`
+
+Runs two jobs. The `spec` job runs ovos-spec-lint on the locale directories. The `policy` job runs `scripts/locale_gate.py` against the base branch and fails on findings that the pull request adds. The `policy` job runs on `pull_request` events only.
+
+### Inputs
+
+<!-- inputs:locale-lint.yml -->
+| Input | Type | Default | Description |
+|---|---|---|---|
+| `gh_automations_ref` | string | `dev` | Branch or sha of OpenVoiceOS/gh-automations to take scripts/locale_gate.py from. A caller testing a gh-automations branch passes that branch here. |
+| `runner` | string | `ubuntu-latest` |  |
+| `python_version` | string | `3.12` |  |
+| `locale_paths` | string | `""` | Space-separated locale directories to lint. Empty auto-detects every directory named locale/ or res/ that holds .intent, .dialog, .voc, .entity or .rx files. The policy job reads locale/ directories only; a res/ directory is linted by the spec job and not by the policy job. |
+| `spec_scope` | string | `changed` | "changed" fails the spec job only on findings in files this pull request adds or modifies; "all" fails on any finding in scope. |
+<!-- /inputs -->
+
+## `redistribution-guard.yml`
+
+Fails when a built artifact contains a library that the license whitelist accepts only on the condition that OVOS does not redistribute it. The failure text names the whitelist row. See [license-whitelist.md](license-whitelist.md).
+
+### Inputs
+
+<!-- inputs:redistribution-guard.yml -->
+| Input | Type | Default | Description |
+|---|---|---|---|
+| `runner` | string | `ubuntu-latest` |  |
+| `scan_paths` | string | `dist` | Space-separated paths to scan: a wheel directory, an unpacked image root, a container export. Every wheel found is unpacked and scanned too, because a bundled shared library is exactly the case this catches. |
+| `artifact_name` | string | `""` | Optional workflow artifact to download and scan, for a build whose output does not survive into this job. |
+| `guarded_libraries` | string | `libsoxr` | Space-separated library stems whose licence exception depends on our not redistributing them. Each has a row in docs/license-whitelist.md explaining the condition. |
+| `guarded_packages` | string | `soxr` | Space-separated Python distributions that link a guarded library statically. The soxr wheel builds libsoxr into soxr/soxr_ext*.so, so no libsoxr file appears. Each name matches its package directory, its dist-info and its <name>_ext* extension. |
+<!-- /inputs -->
+
+## `tts-intelligibility.yml`
+
+Synthesizes speech with the TTS plugin, transcribes it with a reference STT, and scores the round trip by WER and CER. The job fails when the mean WER is more than `max_wer`, unless `warn_only: true`.
+
+### Inputs
+
+<!-- inputs:tts-intelligibility.yml -->
+| Input | Type | Default | Description |
+|---|---|---|---|
+| `gh_automations_ref` | string | `dev` | Branch or sha of OpenVoiceOS/gh-automations to take the helper scripts from. A caller testing a gh-automations branch passes that branch here so the scripts match the workflow it calls. |
+| `uv_prerelease` | string | `allow` | uv prerelease resolution mode (allow \| if-necessary \| explicit \| disallow). Defaults to "allow": the OVOS ecosystem ships pre-1.0 alphas and relies on prerelease floor-pins resolving the way pip did. |
+| `runner` | string | `ubuntu-latest` | Runner label |
+| `python_version` | string | `3.11` | Python version to use |
+| `system_deps` | string | `""` | Extra apt packages to install before testing (space-separated), e.g. 'espeak-ng sox'. Engines backed by a system binary need this. |
+| `pre_test_command` | string | `""` | Command run after the package is installed and before pytest, in the repository root. For test dependencies that are not pip packages: a model download, a generated fixture, a service the tests talk to. |
+| `install_extras` | string | `test` | Extra dependencies used when installing the package; the extras should pull in ovoscope[tts]. Accepts a bare extras name ('test'), a bracketed list ('[dev,test]'), a full target ('.[test]'), or raw pip arguments ('-r requirements/test.txt'). |
+| `test_path` | string | `test/end2end/test_tts_intelligibility.py` | Path passed to pytest — the intelligibility test file |
+| `timeout_minutes` | number | `45` | Ceiling for the whole job. A healthy run synthesises and transcribes a handful of sentences in a few minutes; this leaves room for a cold model cache and still reports within the hour. The test step runs under its own timeout five minutes below this, so the log can say the run was cut instead of the runner killing the job silently. |
+| `max_wer` | string | `0.5` | Intelligibility gate (exported as TTS_MAX_WER): the test fails when the mean word-error-rate of the STT round-trip exceeds this. Default 0.5 — more than half the words wrong is treated as unintelligible. Raise it per-plugin for engines/voices/low-resource langs the reference STT transcribes weakly; lower it to tighten the bar. |
+| `pre_release` | boolean | `false` | Install ovoscope[tts] from its GitHub `dev` branch instead of PyPI. Use to validate against unreleased ovoscope changes. |
+| `pr_comment` | boolean | `true` | Post a '🗣️ TTS Intelligibility' section in the OVOS PR Checks comment. Only runs on pull_request events. |
+| `warn_only` | boolean | `false` | When false (default), the check GATES: an unintelligible round-trip (mean WER > max_wer) or a test-process error fails the PR. Set true to downgrade to report-only — the score is still posted to the PR comment but the check never fails — for engines/langs still being tuned. |
+<!-- /inputs -->
+
+## `type-check.yml`
+
+Runs mypy and writes a Type Check section in the shared PR comment. The section names the number of source files that mypy read. Type errors fail the job only with `fail_on_errors: true`. The job always fails when mypy finds no source file to check, or does not run: correct `mypy_args` then.
+
+### Inputs
+
+<!-- inputs:type-check.yml -->
+| Input | Type | Default | Description |
+|---|---|---|---|
+| `gh_automations_ref` | string | `dev` | Branch or sha of OpenVoiceOS/gh-automations to take the helper scripts from. A caller testing a gh-automations branch passes that branch here so the scripts match the workflow it calls. |
+| `uv_prerelease` | string | `allow` | uv prerelease resolution mode (allow \| if-necessary \| explicit \| disallow). Defaults to "allow": the OVOS ecosystem ships pre-1.0 alphas and relies on prerelease floor-pins resolving the way pip did. |
+| `runner` | string | `ubuntu-latest` |  |
+| `python_version` | string | `3.11` |  |
+| `mypy_args` | string | `.` | Arguments passed to mypy (e.g. 'my_package' or '. --ignore-missing-imports'). Default checks the entire repository. |
+| `test_extras` | string | `dev` | Name of the pyproject.toml extras key that declares the package's test/typing dependencies. Tried first via 'pip install -e .[<key>]'. |
+| `test_extras_fallback` | string | `test` | Extras key tried if `test_extras` is not declared. Empty to skip. |
+| `install_extras` | string | `""` | Extra dependencies to install after the package install. Accepts a bare extras name ('dev'), a bracketed list ('[dev,rl]'), a full target ('.[dev]'), or raw pip arguments ('-r requirements/typing.txt'). |
+| `system_deps` | string | `""` | Extra apt packages to install before type-checking (space-separated) |
+| `fail_on_errors` | boolean | `false` | When true, the job fails if mypy reports any errors. Default is false — type errors are informational. The job always fails when mypy finds no source file to check, or does not run. |
+| `pr_comment` | boolean | `true` | Post a 🔎 Type Check section in the shared OVOS PR Checks comment. Only runs when the workflow is triggered by a pull_request event. |
+<!-- /inputs -->
 
 ---
 [← Release Flow](release-flow.md) · [Home](index.md) · [License Whitelist →](license-whitelist.md)

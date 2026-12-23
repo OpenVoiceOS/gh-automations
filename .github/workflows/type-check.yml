@@ -2,7 +2,8 @@ name: Type Check
 # Reusable workflow — runs mypy on the repo and posts a 🔎 Type Check section
 # to the shared OVOS PR Checks comment.
 #
-# Informational only — never blocks merges unless fail_on_errors: true.
+# Type errors do not fail the job unless fail_on_errors: true. The job always
+# fails when mypy finds no source file to check, or does not run.
 #
 on:
   workflow_call:
@@ -59,7 +60,8 @@ on:
         default: false
         description: >
           When true, the job fails if mypy reports any errors.
-          Default is false — type check is informational.
+          Default is false — type errors are informational. The job always
+          fails when mypy finds no source file to check, or does not run.
       pr_comment:
         type: boolean
         default: true
@@ -82,14 +84,6 @@ jobs:
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v7
-
-      - name: Checkout gh-automations scripts
-        if: ${{ inputs.pr_comment && github.event_name == 'pull_request' }}
-        uses: actions/checkout@v7
-        with:
-          repository: OpenVoiceOS/gh-automations
-          ref: ${{ inputs.gh_automations_ref }}
-          path: _gh_automations/
 
       - name: Set up Python ${{ inputs.python_version }}
         uses: actions/setup-python@v7
@@ -129,26 +123,48 @@ jobs:
             echo "Installed package with [$FALLBACK] extras"
           elif uv pip install -e . 2>/dev/null; then
             echo "Installed package (no test extras found)"
+            BARE_INSTALL=1
           else
             echo "No installable package found — type-checking source tree directly"
+            BARE_INSTALL=1
           fi
           # install_extras accepts several caller spellings ("dev", "[dev]",
           # ".[dev]", or raw pip args like "-r reqs.txt"). Callers cannot tell
           # which single form a given reusable workflow expects, and a wrong
           # guess used to abort the job (pip install of a bare extras name
           # fails) before any test ever ran. Normalize all spellings here.
+          # Each whitespace-separated token is normalized on its own, so a
+          # value that combines a requirements file and an extra ('-r
+          # test/requirements.txt test', OCP 23e423f) installs both instead
+          # of asking PyPI for a package named "test" (T-1096). The token
+          # after -r/-c/-e/--requirement/--constraint/--editable is that
+          # option's argument and stays as written.
           RAW="${{ inputs.install_extras }}"
-          if [ -z "$RAW" ]; then
-            NORMALIZED=""
-          elif [[ "$RAW" == -* || "$RAW" == */* || "$RAW" == .* ]]; then
-            NORMALIZED="$RAW"
-          elif [[ "$RAW" == \[* ]]; then
-            NORMALIZED=".$RAW"
-          else
-            NORMALIZED=".[$RAW]"
-          fi
+          NORMALIZED=""
+          ARG_NEXT=""
+          for TOK in $RAW; do
+            if [ -n "$ARG_NEXT" ]; then
+              NORM="$TOK"; ARG_NEXT=""
+            elif [[ "$TOK" == -* || "$TOK" == */* || "$TOK" == .* ]]; then
+              NORM="$TOK"
+              case "$TOK" in -r|-c|-e|--requirement|--constraint|--editable) ARG_NEXT=1 ;; esac
+            elif [[ "$TOK" == \[* ]]; then
+              NORM=".$TOK"
+            else
+              NORM=".[$TOK]"
+            fi
+            NORMALIZED="${NORMALIZED:+$NORMALIZED }$NORM"
+          done
           if [ -n "$NORMALIZED" ]; then
             uv pip install $NORMALIZED
+          fi
+          # A caller that declares neither extra and sets no install_extras
+          # gets the bare package. The job still goes green, so say so where
+          # a human reads it: an annotation and the job summary (T-2191).
+          if [ -n "${BARE_INSTALL:-}" ] && [ -z "$NORMALIZED" ]; then
+            MSG="No typing extra installed: the package declares neither [$PRIMARY] nor [$FALLBACK] and install_extras is empty. This job runs against the bare package, with no typing dependency from pyproject.toml."
+            echo "::warning title=No typing extra installed::$MSG"
+            printf '> ⚠️ **No typing extra installed.** %s\n\n' "$MSG" >> "$GITHUB_STEP_SUMMARY"
           fi
 
       - name: Run mypy
@@ -171,10 +187,12 @@ jobs:
           # Exit code from human-readable run (not tee)
           mypy ${{ inputs.mypy_args }} --show-column-numbers 2>&1
 
-      # mypy writes one of:
+      # mypy names the count in one of two lines:
       #   Success: no issues found in 12 source files
       #   Found 3 errors in 2 files (checked 12 source files)
-      # Both name the count. No count means mypy read no file, or did not run.
+      # A syntax error or a duplicate module stops mypy before the count. It
+      # then names a file with an error, and that is a result for the code.
+      # With neither a count nor a file, mypy found no target or did not run.
       - name: Count the source files mypy read
         id: mypy_files
         run: |
@@ -188,12 +206,16 @@ jobs:
 
           m = re.search(r"(?:no issues found in|checked)\s+(\d+)\s+source files?", raw)
           count = m.group(1) if m else ""
+          stopped = not count and re.search(
+              r"^.+\.pyi?(?::\d+)*: error: (?!Cannot read file)", raw, re.M) is not None
 
           with open(os.environ["GITHUB_OUTPUT"], "a") as f:
-              f.write(f"count={count}\n")
+              f.write(f"count={count}\nstopped={str(stopped).lower()}\n")
 
           if count:
               print(f"mypy read {count} source files")
+          elif stopped:
+              print("mypy stopped at an error in the code before it could count the source files")
           else:
               print("mypy named no source file count")
           PYEOF
@@ -206,6 +228,7 @@ jobs:
 
           outcome = os.environ.get("MYPY_OUTCOME", "unknown")
           checked = os.environ.get("MYPY_FILES", "")
+          stopped = os.environ.get("MYPY_STOPPED") == "true"
           human_path = "/tmp/mypy-human.txt"
 
           lines = []
@@ -224,7 +247,7 @@ jobs:
 
           # An empty output is not a clean check. mypy that read no file, or
           # did not run, writes no error line either, so the count decides.
-          if not checked:
+          if not checked and not stopped:
               lines.append("⚠️ **mypy**: no source file was checked — the job log "
                            "has no file count, so this is not a clean type check")
           elif outcome == "success" or not error_lines:
@@ -232,8 +255,8 @@ jobs:
               if note_lines:
                   lines.append(f"ℹ️ {len(note_lines)} note(s) — check the job log")
           else:
-              lines.append(f"❌ **mypy**: {len(error_lines)} error(s) found "
-                           f"in {checked} source files")
+              where = "before the check could start" if stopped else f"in {checked} source files"
+              lines.append(f"❌ **mypy**: {len(error_lines)} error(s) found {where}")
               if summary:
                   lines.append(f"> {summary}")
 
@@ -260,6 +283,17 @@ jobs:
         env:
           MYPY_OUTCOME: ${{ steps.mypy.outcome }}
           MYPY_FILES: ${{ steps.mypy_files.outputs.count }}
+          MYPY_STOPPED: ${{ steps.mypy_files.outputs.stopped }}
+
+      # After mypy: the checkout is inside the workspace, so the default
+      # target "." would check these scripts and count them.
+      - name: Checkout gh-automations scripts
+        if: ${{ inputs.pr_comment && github.event_name == 'pull_request' }}
+        uses: actions/checkout@v7
+        with:
+          repository: OpenVoiceOS/gh-automations
+          ref: ${{ inputs.gh_automations_ref }}
+          path: _gh_automations/
 
       - name: Post type check section to PR comment
         if: ${{ inputs.pr_comment && github.event_name == 'pull_request' }}
@@ -275,11 +309,12 @@ jobs:
 
       # A job that read no file must not report green. This is a
       # misconfiguration, not a type error, so fail_on_errors does not gate it:
-      # a caller that wants type checks off removes the job.
+      # a caller that wants type checks off removes the job. An error that
+      # stopped mypy is a result for the code, so the next step decides.
       - name: Fail job if mypy checked no files
-        if: ${{ steps.mypy_files.outputs.count == '' || steps.mypy_files.outputs.count == '0' }}
+        if: ${{ steps.mypy_files.outputs.count == '' && steps.mypy_files.outputs.stopped != 'true' }}
         run: |
-          echo "mypy named no source file count, so this job checked nothing."
+          echo "mypy found no source file to check, or it did not run."
           echo "Check the mypy_args input against the package layout."
           exit 1
 
