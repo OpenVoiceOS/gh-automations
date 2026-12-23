@@ -66,6 +66,7 @@ A caller that tests a branch of this repo sets both the `@<ref>` in `uses:` and 
 | `docs-check.yml` | Check that the required docs files exist, optionally run markdownlint | Any repo |
 | `markdown-check.yml` | Run markdownlint and a lychee link check as blocking gates | Markdown-only repos |
 | `opm-check.yml` | Find the plugin through OPM, check its interface and import time | Plugin repos |
+| `home-assistant-e2e.yml` | Test an integration against a real Home Assistant with fake devices | Home Assistant and MQTT repos |
 | `tts-intelligibility.yml` | Score a TTS plugin by an STT round trip and a WER gate | TTS plugin repos |
 | `redistribution-guard.yml` | Fail when a built artifact carries a library that the license whitelist accepts only when not redistributed | Image and wheel builds |
 | `skill-check.yml` | Check locale coverage and `skill.json` | Skill repos |
