@@ -183,6 +183,7 @@ Runs build, install, and optionally tests across a configurable matrix of Python
 | `test_path` | string | `""` | Path passed to pytest after install. Leave empty to skip test execution (build/install verification only). |
 | `pytest_args` | string | `""` | Extra arguments appended to the pytest invocation, e.g. `--capture=tee-sys` to keep a crashing test's output visible. Same name and meaning as on `channel-compat.yml`. |
 | `test_env` | string | `""` | Extra environment variables for the test step, as newline-separated `KEY=value` pairs, e.g. `PYTHONFAULTHANDLER=1` and `RUST_BACKTRACE=full` to surface a native crash's traceback instead of a bare `Fatal Python error: Aborted`. Appended to `$GITHUB_ENV` before the test step runs. |
+| `test_timeout_minutes` | number | `30` | Time limit of the test job in minutes, for each Python version. It covers the install, the build and the tests. Raise it for a long test suite, so that GitHub does not cancel the job before it ends. |
 | `extra_test_command` | string | `""` | Command run after the test step, in the repository root, once per Python version (a benchmark, a smoke script). A non-zero exit fails the version. Empty skips it. |
 | `pr_comment` | boolean | `true` | Post a `🔨 Build Tests` section to the OVOS PR Checks comment. Only fires on `pull_request` events. |
 | `package_name` | string | `""` | Package name for the channel compatibility check. If empty, auto-reads from `pyproject.toml`/`setup.py`. Both `package_name` and `version_file` must resolve for the channel check to run. |
@@ -197,7 +198,7 @@ Runs build, install, and optionally tests across a configurable matrix of Python
 
 | Job | Description |
 |-----|-------------|
-| `post_build_report` | Runs after the matrix, only on PR events with `pr_comment: true`. Downloads all result artifacts, runs the channel compatibility check, formats and posts the `section:build` PR comment. |
+| `post_build_report` | Runs after the matrix, only on PR events with `pr_comment: true`. It also runs when a build fails, but not when the run is cancelled. Downloads all result artifacts, runs the channel compatibility check, formats and posts the `section:build` PR comment. |
 
 ### Channel compatibility check
 
@@ -1773,7 +1774,7 @@ Synthesizes speech with the TTS plugin, transcribes it with a reference STT, and
 
 ## `type-check.yml`
 
-Runs mypy and writes a Type Check section in the shared PR comment. It does not block a merge unless `fail_on_errors: true`.
+Runs mypy and writes a Type Check section in the shared PR comment. The section names the number of source files that mypy read. Type errors fail the job only with `fail_on_errors: true`. The job always fails when mypy finds no source file to check, or does not run: correct `mypy_args` then.
 
 ### Inputs
 
@@ -1789,7 +1790,7 @@ Runs mypy and writes a Type Check section in the shared PR comment. It does not 
 | `test_extras_fallback` | string | `test` | Extras key tried if `test_extras` is not declared. Empty to skip. |
 | `install_extras` | string | `""` | Extra dependencies to install after the package install. Accepts a bare extras name ('dev'), a bracketed list ('[dev,rl]'), a full target ('.[dev]'), or raw pip arguments ('-r requirements/typing.txt'). |
 | `system_deps` | string | `""` | Extra apt packages to install before type-checking (space-separated) |
-| `fail_on_errors` | boolean | `false` | When true, the job fails if mypy reports any errors. Default is false — type check is informational. |
+| `fail_on_errors` | boolean | `false` | When true, the job fails if mypy reports any errors. Default is false — type errors are informational. The job always fails when mypy finds no source file to check, or does not run. |
 | `pr_comment` | boolean | `true` | Post a 🔎 Type Check section in the shared OVOS PR Checks comment. Only runs when the workflow is triggered by a pull_request event. |
 <!-- /inputs -->
 
