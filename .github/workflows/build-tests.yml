@@ -99,6 +99,13 @@ on:
           Command run after the package is installed and before pytest, in the
           repository root. For test dependencies that are not pip packages:
           a model download, a generated fixture, a service the tests talk to.
+      test_timeout_minutes:
+        type: number
+        default: 30
+        description: >
+          Time limit of the test job in minutes, for each Python version. It
+          covers the install, the build and the tests. Raise it for a long
+          test suite, so that GitHub does not cancel the job before it ends.
       espeak_ng_version:
         type: string
         default: ""
@@ -190,7 +197,7 @@ jobs:
       matrix:
         python-version: ${{ fromJson(inputs.python_versions) }}
     runs-on: ${{ inputs.runner }}
-    timeout-minutes: 30
+    timeout-minutes: ${{ inputs.test_timeout_minutes }}
     steps:
       - uses: actions/checkout@v7
 
