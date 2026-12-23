@@ -1,6 +1,6 @@
 name: Repo Health
-# Checks required files (version.py, README, LICENSE, setup file)
-# and greets first-time contributors.
+# Checks required files (version.py, README, LICENSE, setup file),
+# fails on paths that differ only in case, and greets first-time contributors.
 #
 on:
   workflow_call:
@@ -127,11 +127,17 @@ jobs:
               lines.insert(0, "❌ No `pyproject.toml` or `setup.py` found — package is not buildable")
               all_ok = False
 
+          collisions = r.get("case_collisions", [])
+          for paths in collisions:
+              lines.append("❌ differ only in case: " + ", ".join(f"`{p}`" for p in paths))
+
           # Summary line at top
           if all_ok:
               summary = "✅ All required files present."
           else:
               summary = "⚠️ Some required files are missing."
+          if collisions:
+              summary += "\n\n❌ Some paths differ only in case. macOS and Windows keep one of them, and uv refuses such a wheel."
 
           output = summary + "\n\n" + "\n".join(lines)
 
@@ -150,6 +156,12 @@ jobs:
             --content-file /tmp/health-section.md
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Fail on paths that differ only in case
+        if: ${{ !cancelled() }}
+        run: |
+          jq -r '.case_collisions[] | "::error::These paths differ only in case, so macOS and Windows cannot hold both: " + join(", ")' /tmp/health-report.json
+          jq -e '.case_collisions == []' /tmp/health-report.json > /dev/null
 
       # --- First-time contributor greeting (#4) ---
 

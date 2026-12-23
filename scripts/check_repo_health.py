@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Check repository health: required files, contributor status, breaking changes.
+Check repository health: required files, version block, paths that differ only in case.
 
 Outputs a JSON report used by repo-health.yml to post PR comment sections.
 
@@ -12,6 +12,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import subprocess
 import sys
 
 from _version_utils import find_version_file
@@ -168,6 +169,26 @@ def check_version_file(repo_root: str, version_file: str = "version.py") -> dict
     return result
 
 
+def find_case_collisions(repo_root: str) -> list[list[str]]:
+    """List the tracked files and folders whose paths differ only in case.
+
+    A filesystem that ignores case (macOS, Windows) keeps one of them, and uv
+    refuses a wheel that contains both. The contents of a listed folder are not
+    listed again.
+    """
+    files = subprocess.run(["git", "-C", repo_root, "ls-files", "-z"],
+                           check=True, capture_output=True, text=True).stdout.split("\0")[:-1]
+    spellings: dict[str, set[str]] = {}
+    for file in files:
+        path = file
+        while path:
+            spellings.setdefault(path.casefold(), set()).add(path)
+            path = os.path.dirname(path)
+    collisions = [sorted(paths) for paths in spellings.values() if len(paths) > 1]
+    return sorted(paths for paths in collisions
+                  if len(spellings.get(os.path.dirname(paths[0]).casefold(), ())) < 2)
+
+
 def run_checks(repo_root: str, version_file: str = "version.py") -> dict:
     """Run all repo health checks and return the full report."""
     repo_root = os.path.abspath(repo_root)
@@ -210,6 +231,7 @@ def main() -> None:
         checked_version_file = os.path.relpath(version_file, os.path.abspath(args.repo_root))
 
     report = run_checks(args.repo_root, checked_version_file)
+    report["case_collisions"] = find_case_collisions(args.repo_root)
 
     with open(args.output_json, "w", encoding="utf-8") as fh:
         json.dump(report, fh, indent=2)
