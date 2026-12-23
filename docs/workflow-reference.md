@@ -476,6 +476,65 @@ jobs:
 - Plan and inventory: `knowledge/wiki/plans/golden-utterances-shared-workflow.md`.
 
 
+## `known-misroutes.yml`
+
+Checks the list of known misroutes of a skill, `test/end2end/known_misroutes.json`. The ovoscope documentation describes [the list](https://github.com/OpenVoiceOS/ovoscope/blob/dev/docs/m2v-routing.md#the-list-of-known-misroutes). The tests of the skill do not ask GitHub, so only this workflow finds a row whose issue is closed. A repository with no list passes, and the workflow does nothing there.
+
+**Source:** `.github/workflows/known-misroutes.yml`
+
+### Inputs
+
+<!-- inputs:known-misroutes.yml -->
+| Input | Type | Default | Description |
+|---|---|---|---|
+| `list` | string | `test/end2end/known_misroutes.json` | Path of the list. The workflow does nothing when the file does not exist. |
+| `warn_only` | boolean | `false` | Report a row whose issue is closed or missing, but do not fail. |
+| `unstable_runs` | number | `5` | Runs of the tests of the `unstable` rows. A row that routes right in each run is reported, and never fails the job. 0 turns the job off. A list with no unstable row does not start it. |
+| `install` | string | `-e .[test]` | Arguments of `uv pip install` for the skill and its test requirements. Used for the unstable rows only. |
+| `system_deps` | string | `""` | Extra apt packages for the unstable rows, space-separated. |
+| `ovoscope_floor` | string | `1.17.0a1` | The ovoscope release floor; the first with `ovoscope known-misroutes` is 1.17.0a1. |
+| `python_version` | string | `3.11` |  |
+| `runner` | string | `ubuntu-latest` |  |
+| `uv_prerelease` | string | `allow` |  |
+<!-- /inputs -->
+
+### Jobs
+
+| Job | What it does | When it fails |
+|---|---|---|
+| `check` | Runs `ovoscope known-misroutes --check-issues` and names each row whose issue is not open | An issue is closed, does not exist or is a pull request, or the list cannot be read |
+| `unstable` | Runs the tests of the `unstable` rows and names each row that routes right in each run | A listed test fails or does not exist. It does not fail for a row that routes right |
+
+When GitHub gives no answer, `check` prints a warning and passes. The `unstable` job starts only when the list has an unstable row.
+
+### Outputs
+
+`status` is `none` (no list), `ok`, `closed` or `unreadable`. `always_right` is the number of unstable rows that routed right in each run.
+
+### Typical usage
+
+```yaml
+name: Known Misroutes
+on:
+  schedule:
+    - cron: "17 5 * * 1"
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  known_misroutes:
+    uses: OpenVoiceOS/gh-automations/.github/workflows/known-misroutes.yml@dev
+```
+
+### Notes
+
+- A reusable workflow cannot start itself, so the weekly schedule is in the caller. GitHub reads it from the default branch only.
+- The workflow needs no secret. Only the `check` job gets the token of the run, and this job runs no code of the skill.
+- An issue in a private repository that the token cannot see counts as missing.
+- A row that routes right in five runs can still route wrong in another run. Read its issue before you remove it.
+
+---
+
 ## `ovoscope.yml`
 
 Runs ovoscope end-to-end skill tests on a **single Python version**. Installs the skill with its test extras (which must include `ovoscope`), executes pytest against the end-to-end test directory, and posts a `🔌 Skill Tests (ovoscope)` section to the OVOS PR Checks comment.

@@ -1,0 +1,45 @@
+name: Self Check Known Misroutes
+# The known-misroutes workflow, run against this repository.
+#
+# test/canary/known_misroutes/list.json names gh-automations#94, which is
+# closed, so `status` must be `closed`. A token that cannot read issues gives
+# `ok` with a warning, and turns this red. Of the two unstable rows, `sun`
+# always routes right and `rain` always routes wrong.
+on:
+  pull_request:
+    branches: [dev]
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths:
+      - '.github/workflows/known-misroutes.yml'
+      - '.github/workflows/self-check-known-misroutes.yml'
+      - 'test/canary/known_misroutes/**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  closed_issue:
+    uses: ./.github/workflows/known-misroutes.yml
+    with:
+      list: test/canary/known_misroutes/list.json
+      warn_only: true
+      unstable_runs: 2
+      install: "pytest"
+
+  no_list:
+    uses: ./.github/workflows/known-misroutes.yml
+
+  results:
+    needs: [closed_issue, no_list]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Compare the outputs
+        env:
+          CLOSED: ${{ needs.closed_issue.outputs.status }}
+          RIGHT: ${{ needs.closed_issue.outputs.always_right }}
+          NO_LIST: ${{ needs.no_list.outputs.status }}
+        run: |
+          echo "closed_issue: $CLOSED, always right: $RIGHT, no_list: $NO_LIST"
+          [ "$CLOSED" = closed ] && [ "$RIGHT" = 1 ] && [ "$NO_LIST" = none ]

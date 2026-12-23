@@ -1,0 +1,22 @@
+{
+ "engine": {},
+ "misroutes": [
+  {
+   "test": "test/canary/known_misroutes/routes.py::test_row[rain]",
+   "utterance": "rain",
+   "issue": "OpenVoiceOS/gh-automations#94"
+  }
+ ],
+ "unstable": [
+  {
+   "test": "test/canary/known_misroutes/routes.py::test_row[rain]",
+   "utterance": "rain",
+   "issue": "OpenVoiceOS/gh-automations#94"
+  },
+  {
+   "test": "test/canary/known_misroutes/routes.py::test_row[sun]",
+   "utterance": "sun 100%",
+   "issue": "OpenVoiceOS/gh-automations#94"
+  }
+ ]
+}

@@ -105,6 +105,7 @@ KNOWN_WITHOUT_HOOK = {
     "channel-compat.yml",
     "coverage-pages.yml",   # deprecated, replaced by coverage.yml
     "intent-case-tests.yml",
+    "known-misroutes.yml",  # the suite that ovoscope.yml runs
     "ovoscope.yml",
 }
 
