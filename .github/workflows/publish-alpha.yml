@@ -389,7 +389,20 @@ jobs:
           # had (the branch head), narrowed to the changelog commit.
           ref: ${{ needs.update_changelog.outputs.sha || needs.bump_version.outputs.sha }}
       - name: Create and push release branch
+        env:
+          BASE: ${{ inputs.base_branch }}
         run: |
+          # A repository without the base branch has nowhere to release to. Exit
+          # 2 of ls-remote says the branch is absent; any other error fails.
+          status=0
+          git ls-remote --exit-code origin "refs/heads/${BASE}" >/dev/null || status=$?
+          if [ "$status" -eq 2 ]; then
+            echo "::notice title=No release proposal::${{ github.repository }} has no ${BASE} branch"
+            echo "NO_BASE_BRANCH=true" >> "$GITHUB_ENV"
+            exit 0
+          elif [ "$status" -ne 0 ]; then
+            exit "$status"
+          fi
           VERSION="${{needs.bump_version.outputs.version}}"
           # -B force-creates the branch so retries don't fail if the branch already exists
           git checkout -B release-${VERSION}
@@ -401,6 +414,7 @@ jobs:
           VERSION="${{needs.bump_version.outputs.version}}"
           BASE="${{ inputs.base_branch }}"
           echo "Target branch for release PR: ${BASE}"
+          if [ "${NO_BASE_BRANCH:-}" = "true" ]; then exit 0; fi
 
           # Nothing to propose if the release branch is identical to base (e.g. a
           # bugfix-only alpha, or a retry after base already merged the previous
