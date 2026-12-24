@@ -97,6 +97,7 @@ jobs:
 
 - `publish_pypi: true` uses `pypa/gh-action-pypi-publish@release/v1` (pinned to stable tag).
 - `propose_release` uses `git checkout -B` (force-create) and `gh pr create` with duplicate-check: both steps are idempotent on retry.
+- A repository that has no base branch (`base_branch`, default `master`) gets a notice and no release proposal: no `release-*` branch is pushed and no PR is opened.
 
 ---
 
