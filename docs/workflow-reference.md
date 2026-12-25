@@ -337,7 +337,7 @@ Builds the plugin, installs the wheel, and asks OVOS Plugin Manager (OPM) to fin
 | `opm_perf_threshold_ms` | number | `500` | An import slower than this is an error in the report. Half of it is a warning |
 | `pr_comment` | boolean | `true` | Write the section |
 | `opm_min_version` | string | `""` | Lowest `ovos-plugin-manager` version |
-| `opm_max_version` | string | `""` | Upper limit of `ovos-plugin-manager`, not included |
+| `opm_max_version` | string | `""` | Upper limit of `ovos-plugin-manager`, not included. Set `opm_min_version` too. Without it, the requirement is not valid and the install fails |
 
 With `auto`, the types come from the `opm.*` entry point groups in `pyproject.toml` or `setup.py`. Older group names, such as `mycroft.plugin.tts`, also count. A package with no plugin group is not a failure.
 
@@ -532,7 +532,7 @@ Has two jobs. The `spec` job runs `ovos-spec-lint` on the locale folders. The `p
 
 ## `locale-check.yml`
 
-Checks that the built package contains the locale files.
+Checks the package configuration and the build for locale files.
 
 | Input | Type | Default | Effect |
 |---|---|---|---|
@@ -543,7 +543,9 @@ Checks that the built package contains the locale files.
 | `locale_path` | string | `""` | Locale folder. Empty searches for all of them |
 | `pr_comment` | boolean | `true` | Write the section |
 
-The job builds the package and reads `[tool.setuptools.package-data]` and `SOURCES.txt`. A locale folder that `package-data` does not include is a failure in the report. A locale folder that the build does not list is a warning. The job stays green in both cases, so read the comment.
+The job builds the package and reads `[tool.setuptools.package-data]` and `SOURCES.txt`. The report has a failure when there is a locale folder and `package-data` has no pattern that contains `locale`, and no `*` or `**/*` pattern. It has a warning when `package-data` has one of these patterns and `SOURCES.txt` lists no path that contains `locale`. The job stays green in both cases, so read the comment.
+
+The job does not compare each folder. Thus one locale folder in the package can hide a second folder that is not in it.
 
 ## `coverage.yml`
 
@@ -716,9 +718,18 @@ The job installs with the PyTorch CPU index as an extra index, so the check does
 - The central whitelist, your `exclude_packages` and the package under test.
 - A license string with more than one part, when `exclude_licenses` matches each forbidden part.
 - A `License-Expression` in which each identifier is permissive.
-- A package with no license metadata, unless its newest release with metadata is forbidden or `deny_no_metadata` names it. The comment lists it.
+- A package with no license metadata. The comment lists it.
 
-The job reads each `Error` row of the checker again from the installed metadata and PyPI. The comment has the violations. It also has the license counts and a table of the packages that are not excluded.
+Two kinds of package with no license metadata stay in the check:
+
+- A package that `deny_no_metadata` names.
+- A package with a forbidden license on PyPI. The job looks at the ten newest versions, and reads the newest one that has license metadata.
+
+For such a package, the job fails when the checker gives it a category of `fail_licenses` other than `Error`.
+
+The job reads each `Error` row of the checker again from the installed metadata and PyPI. A row does not fail the job when the two sources give no license for that version. A failed PyPI request has the same result when the installed package has no license. Thus the two kinds of package above can pass. The description of `deny_no_metadata` says that a named package fails, and the comment can say `still fails`. Look at the result of the job.
+
+The comment has the violations. It also has the license counts and a table of the packages that are not excluded.
 
 The `wheel_licences` job builds the wheel and runs `scripts/check_wheel_licences.py`. It reports a problem when:
 
@@ -773,6 +784,8 @@ Fails when a build output contains a library that your project must not redistri
 | `guarded_libraries` | string | `libsoxr` | Space-separated library stems whose licence exception depends on our not redistributing them. Each has a row in docs/license-whitelist.md explaining the condition. |
 | `guarded_packages` | string | `soxr` | Space-separated Python distributions that link a guarded library statically. The soxr wheel builds libsoxr into soxr/soxr_ext*.so, so no libsoxr file appears. Each name matches its package directory, its dist-info and its <name>_ext* extension. |
 <!-- /inputs -->
+
+The description of `guarded_libraries` says that each library has a row in the whitelist page. That page has a section for `libsoxr`, and no row.
 
 ## `downstream-check.yml`
 

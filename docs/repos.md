@@ -47,7 +47,7 @@ Many repositories call these workflows at `@dev`. Before you change a workflow, 
 - The counts come from a GitHub code search over the OpenVoiceOS organization.
 - Code search reads the default branch of each repository only, and returns at most 1000 files. Each count is a lower bound.
 - A count of 0 does not show that a workflow has no caller. Repositories in other organizations are not counted.
-- The data has no row for `home-assistant-e2e.yml`.
+- The data has no row for `changed-files.yml` or `home-assistant-e2e.yml`.
 
 ## Find the callers of one workflow
 

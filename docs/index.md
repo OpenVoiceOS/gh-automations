@@ -71,7 +71,7 @@ Of these, `publish-alpha.yml`, `publish-stable.yml` and `downstream-check.yml` t
 | `skill-check.yml` | Check the locale folder and `skill.json` | Skills |
 | `spec-lint.yml` | Lint a locale folder against the OVOS specifications | Skills |
 | `locale-lint.yml` | Lint locale files and apply the locale policy to a pull request | Skills |
-| `locale-check.yml` | Check that the built package has the locale files | Skills |
+| `locale-check.yml` | Check the package configuration and the build for locale files | Skills |
 | `coverage.yml` | Run pytest with coverage | Packages |
 | `coverage-pages.yml` | Deprecated. Use `coverage.yml` | Earlier callers |
 | `lint.yml` | Run ruff, actionlint and pre-commit | Any repository |
