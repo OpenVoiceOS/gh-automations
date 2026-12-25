@@ -1,15 +1,20 @@
 # gh-automations
 
-<!-- agent-hint: reusable GitHub Actions workflows for OpenVoiceOS repos. Start at docs/index.md, section "For agents". Inputs and defaults: docs/workflow-reference.md. verify: pytest test/ -->
+<!-- agent-hint
+covers: what this repository is and how to call a workflow
+source: .github/workflows/
+generated: no
+verify: python3 docs/check_examples.py
+see: docs/index.md
+-->
 
-`gh-automations` holds the reusable GitHub Actions workflows and the helper scripts that OpenVoiceOS repos call for CI and releases. A repo calls a workflow here and does not keep its own copy of the CI logic.
+`gh-automations` holds reusable GitHub Actions workflows that give each OpenVoiceOS repository the same checks and the same release automation. It is not a Python package.
 
 ## Call a workflow
 
-A caller repo adds a small workflow file that names the reusable workflow at the `dev` ref:
+Add a workflow file to your repository. This one builds and tests the package on each pull request to `dev`:
 
 ```yaml
-# .github/workflows/build_tests.yml in the caller repo
 name: Build Tests
 on:
   pull_request:
@@ -20,19 +25,14 @@ jobs:
     secrets: inherit
 ```
 
-Most reusable workflows check out this repo at run time to get the scripts in `scripts/`, at the ref that the `gh_automations_ref` input sets (default `dev`). `publish-alpha.yml`, `publish-stable.yml` and `downstream-check.yml` always check out `dev`. `coverage-pages.yml`, `golden-utterances.yml`, `markdown-check.yml`, `notify-matrix.yml` and `redistribution-guard.yml` do not check out the scripts.
+Call the workflows at `@dev`. The [repository setup page](docs/repo-setup.md) gives the files for releases and checks.
 
 ## Documentation
 
-| Page | Contents |
+| Source | Content |
 |---|---|
-| [docs/index.md](docs/index.md) | Overview, workflow catalog, callers per workflow, hints for agents |
-| [docs/repo-setup.md](docs/repo-setup.md) | The workflow files for a new repo |
-| [docs/release-flow.md](docs/release-flow.md) | Alpha and stable release lifecycle |
-| [docs/workflow-reference.md](docs/workflow-reference.md) | Inputs, defaults and jobs of each workflow |
-| [docs/license-whitelist.md](docs/license-whitelist.md) | Packages that the license check accepts |
-| [docs/repos.md](docs/repos.md) | Repos that call these workflows |
-| [docs/maintenance.md](docs/maintenance.md) | Maintainer procedures and open technical debt |
+| [docs/](docs/index.md) | Release flow, the inputs of each workflow, repository setup and maintenance |
+| [OVOS technical manual](https://openvoiceos.github.io/beta-technical-manual/gh-automations-overview/) | How these workflows fit the OVOS project |
 
 ## Credits
 
