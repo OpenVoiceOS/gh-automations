@@ -91,7 +91,7 @@ release_workflow.yml  (per-repo)
     │               └─ [propose_release job]  (optional: propose_release: true)
     │                   git checkout -B release-X.Y.ZaN  (force-create, idempotent)
     │                   git push origin release-X.Y.ZaN
-    │                   curl → open PR to master
+    │                   gh pr create → open PR to master
     │
     ├─► publish_pypi job  (per-repo, inline)
     │       uv pip install build
@@ -108,7 +108,7 @@ release_workflow.yml  (per-repo)
 
 ## Stable Release (on PR merge to `master`)
 
-The `release-X.Y.ZaN` PR opened by the alpha flow requires **human review** before merging. This is the only manual gate in the pipeline.
+The `release-X.Y.ZaN` PR opened by the alpha flow requires **human review** before merging. This is the only manual gate in the pipeline when the [release App](repo-setup.md#release-app) is configured. Without the App, a person must also approve the CI runs of the PR.
 
 ```
 PR merged → master
