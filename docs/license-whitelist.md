@@ -33,7 +33,7 @@ Add a package only with a specific reason.
 | `fsspec` | `BSD-3-Clause` | Error | Permissive. It declares the license only in the `License-Expression` field. It comes with `huggingface_hub`. |
 | `skops` | `MIT` | Error | Permissive. Its metadata has only the `License :: OSI Approved` classifier. It comes with the Hugging Face stack. |
 | `orjson` | `MPL-2.0 AND (Apache-2.0 OR MIT)` | WeakCopyleft | The MPL-2.0 part covers only a bundled component, at file level. It comes with `ovos-bus-client` and `ovos-config`. |
-| `timezonefinder-data` | `ODbL-1.0` | Copyleft | The license covers the boundary database, not the code that reads it. It comes with `timezonefinder`. |
+| `timezonefinder-data` | `ODbL-1.0` | WeakCopyleft | The license covers the boundary database, not the code that reads it. It comes with `timezonefinder`. |
 | `setuptools` | MIT, in the bundled `LICENSE` file | Error | Permissive. Version 79.x declares no license metadata. |
 | `torchao` | BSD-3-Clause, in the bundled `LICENSE` file | Other | Permissive. Its metadata has only `License-File: LICENSE`. The source repository `pytorch/ao` has the BSD-3-Clause text. It comes with the ML stack. |
 

@@ -234,7 +234,7 @@ Tells a caller if a pull request changes only documentation. `build-tests.yml`, 
 | `gh_automations_ref` | string | `dev` | Ref of this repository for the scripts |
 | `runner` | string | `ubuntu-latest` | Runner label |
 
-The output `docs_only` is `true` or `false`. The job runs on `pull_request` and `pull_request_target` events only. [Maintenance](maintenance.md#documentation-only-merges) lists the files that count as documentation.
+The output `docs_only` is `true` or `false`. It is empty when the job does not run or fails, so test for `!= 'true'`. The job runs on `pull_request` and `pull_request_target` events only. [Maintenance](maintenance.md#documentation-only-merges) lists the files that count as documentation.
 
 ## `channel-compat.yml`
 
@@ -343,7 +343,7 @@ With `auto`, the types come from the `opm.*` entry point groups in `pyproject.to
 
 The report shows the import, base class and OPM results. It also warns when the repository has no `settingsmeta.json`. It marks a `requires-python` that excludes the running Python. When the wheel is a plugin, the job installs it again in editable mode and repeats the detection.
 
-Errors of the import check and the base class check do not fail the job: a plugin class that does not import passes ([issue 191](https://github.com/OpenVoiceOS/gh-automations/issues/191)). Read the section of the comment.
+With `plugin_type: auto`, an error in the report does not fail the job when the package declares an OPM entry point group. This includes a plugin class that does not import and a plugin type that OPM does not find ([issue 191](https://github.com/OpenVoiceOS/gh-automations/issues/191)). The exception is a skill ID in `entry_point` or `entry_points`, as the table tells. With another `plugin_type` and no entry point ID, these errors also do not fail the job. With another `plugin_type` and an entry point ID, the job fails when OPM finds no plugin of that type. Read the section of the comment.
 
 ## `tts-intelligibility.yml`
 
@@ -437,6 +437,8 @@ Measures intent routing with the intent-case files of ovoscope, one job for each
 
 With `pre_release: true`, the pipeline plugins come from their GitHub `dev` branches. `ovoscope` comes from PyPI, although the table says GitHub.
 
+When the file of `accuracy_baseline` does not exist, the job gives no error and compares nothing with a baseline.
+
 ## `golden-utterances.yml`
 
 Runs the golden utterance rows of a skill with `ovoscope golden`.
@@ -484,7 +486,7 @@ Checks the locale folder and `skill.json` of a skill, and writes the result in t
 | `runner` | string | `ubuntu-latest` | Runner label |
 | `python_version` | string | `3.14` | Python version |
 | `locale_dir` | string | `""` | Locale folder. Empty searches for it |
-| `skip_if_not_skill` | boolean | `true` | No effect: a repository that is not a skill always passes |
+| `skip_if_not_skill` | boolean | `true` | No effect: the skill check always passes a repository that is not a skill. The `spec_lint` job still runs there and can fail |
 | `fail_on_missing_en_us` | boolean | `true` | Fail when there is no `en-US` folder |
 | `fail_on_invalid_skill_json` | boolean | `false` | Fail when the `en-US` `skill.json` is absent or not complete |
 | `pr_comment` | boolean | `true` | Write the section |
@@ -516,7 +518,7 @@ When `locale_path` does not exist, the job looks for one `*/locale` folder at th
 
 ## `locale-lint.yml`
 
-Has two jobs. The `spec` job runs `ovos-spec-lint` on the locale folders. The `policy` job runs `scripts/locale_gate.py` against the base branch, on pull requests only. It fails on a finding that the pull request adds and that the author could avoid. Findings that the base branch also has are listed, and do not fail the job.
+Has two jobs. The `spec` job runs `ovos-spec-lint` on the locale folders. With `spec_scope: changed` (the default), it lints only on pull requests, and passes on other events. The `policy` job runs `scripts/locale_gate.py` against the base branch, on pull requests only. It fails on a finding that the pull request adds and that the author could avoid. Findings that the base branch also has are listed, and do not fail the job.
 
 ### Inputs
 
@@ -861,7 +863,7 @@ The workflows check out this repository to run these scripts. No script is a Pyt
 | `build_espeak_ng.sh` | Builds espeak-ng at a tag into a folder |
 | `check_docs_standard.py` | Checks a README and `docs/` against the OVOS docs standard |
 | `check_downstream.py` | Lists dependents with `pipdeptree` |
-| `check_locale_build.py` | Checks that the build has the locale files |
+| `check_locale_build.py` | Checks the package configuration and the build for locale files |
 | `check_opm.py` | Finds and validates plugins with OPM |
 | `check_release.py` | Predicts the next version |
 | `check_release_channels.py` | Compares a version with the channel constraints |
