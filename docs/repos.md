@@ -10,6 +10,8 @@ see: index.md, maintenance.md
 
 Many repositories call these workflows at `@dev`. Before you change a workflow, see how many repositories use it.
 
+![Bar chart of the caller repositories of each workflow. The release workflows and build-tests.yml have the most callers, with 113 to 124 repositories each.](img/callers.svg)
+
 | Workflow | Caller repositories |
 |---|---|
 | `publish-stable.yml` | 124 |

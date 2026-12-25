@@ -49,6 +49,8 @@ The labels of the merged pull request set the part to bump. The highest part win
 | `fix`, `bug` | build |
 | any other label, or none | alpha |
 
+The workflow compares each word of a label, and the letter case must agree. A label with a space, such as `breaking change` or `bug report`, sets the bump when one of its words is in the table.
+
 | Bump | From `1.2.3a4` to |
 |---|---|
 | major | `2.0.0a1` |
@@ -58,7 +60,7 @@ The labels of the merged pull request set the part to bump. The highest part win
 
 When the version is stable, an alpha bump also raises the build number: `1.2.3` becomes `1.2.4a1`.
 
-A `workflow_dispatch` run has no pull request. It takes the labels of all pull requests that merged into `dev` since the last alpha, and the highest part wins. With none, only the alpha number goes up.
+A `workflow_dispatch` run has no pull request. It takes the labels of the pull requests that merged into `dev` since the last alpha, in the newest 100 commits. The highest part wins. With none, only the alpha number goes up.
 
 A merge that changes only documentation makes no version. [Maintenance](maintenance.md#documentation-only-merges) lists the files that count.
 
@@ -94,7 +96,9 @@ The `cleanup` job deletes a branch named `release-<stable version>`. The release
 
 ## Run again by hand
 
-Each publish workflow supports a `workflow_dispatch` caller. Use it after a temporary failure, such as a PyPI outage. When a merge had the wrong labels, correct them, and then start the run.
+Each publish workflow supports a `workflow_dispatch` caller. Use it after a temporary failure, such as a PyPI outage.
+
+A run of `publish-alpha.yml` by hand reads only the labels of the merges that are newer than the last alpha version commit. A corrected label has an effect only when no alpha version commit is newer than the merge. This is the case when the run of the merge failed before it pushed its version commit, and no later run pushed one. In that case, correct the labels of the pull request, and then start the run.
 
 ## Release channels
 

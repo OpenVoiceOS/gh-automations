@@ -10,7 +10,7 @@ see: workflow-reference.md, repo-setup.md
 
 Reusable GitHub Actions workflows that give each OpenVoiceOS repository the same checks and the same release automation.
 
-![Bar chart of the caller repositories of each workflow. The counts are in the table of the repos page.](img/callers.svg)
+![Bar chart of the caller repositories of each workflow. The release workflows and build-tests.yml have the most callers, with 113 to 124 repositories each.](img/callers.svg)
 
 The figure shows the number of OpenVoiceOS repositories that call each workflow. [Callers](repos.md) gives the numbers and their limits.
 

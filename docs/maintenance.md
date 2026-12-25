@@ -63,7 +63,7 @@ Each other file makes an alpha, so `docs/requirements.txt` or `docs/conf.py` do 
 A deleted file counts, and a rename counts with both names. The answer is `false` when the file list is empty or does not have the number of files of the event. GitHub lists 3000 files at most. The title, labels and branch have no effect.
 
 - After a merge, the bump comes from the labels of that pull request only. A skipped merge adds nothing.
-- A `workflow_dispatch` run counts the labels of all merges since the last alpha. A skipped pull request with the label `feature` or `fix` then raises the bump.
+- A `workflow_dispatch` run counts the labels of the merges since the last alpha, in the newest 100 commits. A skipped pull request with the label `feature` or `fix` then raises the bump.
 
 A caller with a job after `publish_alpha` must test `needs.publish_alpha.outputs.version != ''`, because the workflow succeeds when it publishes nothing.
 

@@ -170,7 +170,7 @@ The labels come first. When no label gives a bump, the title prefix does. With n
 | `fix:` | build |
 | `docs:`, `chore:`, `refactor:`, `test:`, `style:`, `perf:`, `ci:`, `build:` | alpha |
 
-`publish-alpha.yml` does not use the same rules. It reads only the labels `breaking`, `feature`, `enhancement`, `fix` and `bug`. A prediction from the title, or from another label, can differ from the published version. The warning about a missing prefix shows also when a label gives a higher bump.
+`publish-alpha.yml` does not use the same rules. It looks only for the words `breaking`, `feature`, `enhancement`, `fix` and `bug` in the labels. It compares each word of a label that has spaces, and the letter case must agree. The preview ignores the letter case. A prediction can differ from the published version when it comes from the title, from the label `bugfix`, or from a label with spaces or capital letters. The warning about a missing prefix shows also when a label gives a higher bump.
 
 The section also compares the next version with the constraint files of [ovos-releases](https://github.com/OpenVoiceOS/ovos-releases). The job fails when `version.py` has no readable version block.
 
@@ -282,7 +282,7 @@ Installs the package for each Python version and install mode. The file has a re
 | `install_modes` | string | `["regular", "editable"]` | JSON list of modes |
 | `install_extras` | string | `""` | Extras to install |
 | `system_deps` | string | `""` | Extra apt packages |
-| `entry_point` | string | `""` | Entry point that OPM must find |
+| `entry_point` | string | `""` | Skill entry point ID to verify. The check covers the same IDs as `entry_point` of [`opm-check.yml`](#opm-checkyml) |
 | `pr_comment` | boolean | `true` | Write the section |
 
 A failed install or OPM check shows in the comment. It does not fail the job.
@@ -329,10 +329,10 @@ Builds the plugin, installs the wheel, and asks OVOS Plugin Manager (OPM) to fin
 | `system_deps` | string | `""` | Extra apt packages |
 | `install_extras` | string | `""` | Extras of your package |
 | `plugin_type` | string | `auto` | `auto` reads the entry points, or give one type, such as `tts` |
-| `entry_point` | string | `""` | One entry point ID to verify |
-| `entry_points` | string | `""` | JSON list of entry point IDs. It replaces `entry_point` |
+| `entry_point` | string | `""` | One skill entry point ID. The check script fails when `pyproject.toml` declares this ID and OPM does not find it. It does not verify the ID of another plugin type, or an ID that `pyproject.toml` does not declare |
+| `entry_points` | string | `""` | JSON list of entry point IDs, each with the rule of `entry_point`. It replaces `entry_point` |
 | `opm_require_found` | boolean | `true` | Fail the job when the check script exits with an error |
-| `opm_validate_interface` | boolean | `true` | Check the base class |
+| `opm_validate_interface` | boolean | `true` | Check the base class. It needs `opm_test_import: true` |
 | `opm_test_import` | boolean | `true` | Import the class and measure the time |
 | `opm_perf_threshold_ms` | number | `500` | An import slower than this is an error in the report. Half of it is a warning |
 | `pr_comment` | boolean | `true` | Write the section |
@@ -718,13 +718,16 @@ The job installs with the PyTorch CPU index as an extra index, so the check does
 - A `License-Expression` in which each identifier is permissive.
 - A package with no license metadata, unless its newest release with metadata is forbidden or `deny_no_metadata` names it. The comment lists it.
 
-The job reads each `Error` row of the checker again from the installed metadata and PyPI. The comment has the violations, the license counts and a table of all packages.
+The job reads each `Error` row of the checker again from the installed metadata and PyPI. The comment has the violations. It also has the license counts and a table of the packages that are not excluded.
 
 The `wheel_licences` job builds the wheel and runs `scripts/check_wheel_licences.py`. It reports a problem when:
 
 1. A license file in the wheel names a license that `License-Expression` does not list.
 2. The wheel has a license file that `License-File` does not list.
 3. A folder has a data file of more than 200 kB and no license file in it or above it.
+4. The wheel has no `License-Expression`.
+
+A wheel that does not build is also a problem.
 
 A caller allows an exception in `pyproject.toml`, with a reason for each path:
 
@@ -753,7 +756,7 @@ Runs `pip-audit` on the installed packages. A finding never fails the job.
 | `upload_sarif` | boolean | `true` | Upload a SARIF report to code scanning |
 | `sarif_category` | string | `pip-audit` | Category of the upload and key of the comment section |
 
-Each finding gives a warning annotation, a row in the job summary and a row in the comment. A package that `pip-audit` could not audit is listed as not audited. In that case the job uploads no SARIF, so the Security tab keeps the last complete analysis. A run that uses the workflow twice on one ref needs a different `sarif_category` for each call.
+Each finding gives a warning annotation, a row in the job summary and a row in the comment. A package that `pip-audit` could not audit is listed as not audited. In that case the job uploads no SARIF, so the Security tab keeps the last complete analysis. Your own package is an exception. When its version is not on PyPI, the comment lists it, and the job still uploads the SARIF. A run that uses the workflow twice on one ref needs a different `sarif_category` for each call.
 
 ## `redistribution-guard.yml`
 

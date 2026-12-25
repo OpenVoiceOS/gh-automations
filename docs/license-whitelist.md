@@ -18,7 +18,7 @@ A package belongs here only when all of these are true:
 
 - The checker flags its license as `WeakCopyleft`, `StrongCopyleft`, `Other` or `Error`.
 - The project uses it as an unmodified library. It does not change or redistribute its source.
-- The obligations in this use are permissive: the package is permissive and only detected wrongly, or it offers a permissive option that the project takes.
+- The obligations in this use do not reach the project. The package is permissive and only detected wrongly, or it offers a permissive option that the project takes, or its copyleft covers only its own files or data.
 
 Add a package only with a specific reason.
 

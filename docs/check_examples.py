@@ -253,6 +253,13 @@ def check_callers():
         actual = [(r["workflow"], r["caller_repos"]) for r in csv.DictReader(handle)]
     rows = table(read("docs/repos.md"), ["Workflow", "Caller repositories"])
     compare("caller counts", [(plain(r[0]), r[1]) for r in rows], actual)
+    top = {"publish-stable.yml", "release-preview.yml", "publish-alpha.yml", "build-tests.yml"}
+    ranked = sorted(actual, key=lambda r: -int(r[1]))[:len(top)]
+    compare("caller figure text: leaders", sorted(top), sorted(name for name, _ in ranked))
+    bounds = (ranked[-1][1], ranked[0][1])
+    for page in ("index.md", "repos.md"):
+        stated = re.search(r"with (\d+) to (\d+) repositories", read(f"docs/{page}"))
+        compare(f"caller figure text: {page}", stated.groups() if stated else None, bounds)
 
 
 def check_scripts():
