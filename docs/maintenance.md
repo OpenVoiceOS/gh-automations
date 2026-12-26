@@ -69,7 +69,7 @@ A caller with a job after `publish_alpha` must test `needs.publish_alpha.outputs
 
 ## Changelog generator
 
-The job `update_changelog` runs [github_changelog_generator](https://github.com/github-changelog-generator/github-changelog-generator) 1.16.2 from an action. That version fails on a repository with a long history: it computes for more than a minute, and the next request gets no answer. The log shows `undefined method 'map' for nil:NilClass` in `octo_fetcher.rb`.
+The job `update_changelog` runs [github_changelog_generator](https://github.com/github-changelog-generator/github-changelog-generator) 1.16.2 from an action. That version fails on a repository with a long history. It computes over the commits of all tags without a request, and GitHub closes a connection that is idle for about 30 seconds. The next request then gives an empty answer. The log shows `undefined method 'map' for nil:NilClass` in `octo_fetcher.rb`.
 
 When it fails, the next step installs the gem at the exact version in `GENERATOR_VERSION` from RubyGems, in a temporary folder of the runner, and runs it with the same options. The job fails when both fail. A repository where 1.16.2 passes does not run the gem.
 

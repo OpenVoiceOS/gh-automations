@@ -18,7 +18,7 @@ FIRST, SECOND = (next(s for s in STEPS if s.get("name") == name)
                  for name in ("Generate Changelog", "Generate Changelog with a newer generator"))
 
 GEM = """#!/usr/bin/env bash
-echo "$@" > "$GEM_HOME/../installed"
+echo "$@" > "$RUNNER_TEMP/installed"
 mkdir -p "$GEM_HOME/bin"
 printf '#!/usr/bin/env bash\\nprintf "%%s\\\\n" "$@" > "$RUNNER_TEMP/args"\\nexit "${STUB_EXIT:-0}"\\n' > "$GEM_HOME/bin/github_changelog_generator"
 chmod +x "$GEM_HOME/bin/github_changelog_generator"
