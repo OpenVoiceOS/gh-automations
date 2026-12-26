@@ -621,3 +621,8 @@ class TestSectionCommit:
         merged = merge_sections([without, with_commit])
         assert merged.count(f"<!-- commit:{HEAD} -->") == 1
         assert "<!-- section:old -->" in merged
+
+    def test_a_blank_line_ends_an_html_block_before_the_commit(self, pr_event):
+        # GitHub shows Markdown as raw text until the blank line after </details>.
+        section = build_section("mypy", "Types", "<details>\n\nerrors\n\n</details>\n")
+        assert f"</details>\n\n<!-- commit:{HEAD} -->\n" in section

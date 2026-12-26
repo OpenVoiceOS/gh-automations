@@ -1128,7 +1128,7 @@ def commit_line() -> str:
     run = [os.environ.get(k) for k in ("GITHUB_SERVER_URL", "GITHUB_REPOSITORY", "GITHUB_RUN_ID")]
     if all(run):
         line += f" · [workflow run]({run[0]}/{run[1]}/actions/runs/{run[2]})"
-    return f"<!-- commit:{sha} -->\n<sub>{line}</sub>\n"
+    return f"\n<!-- commit:{sha} -->\n<sub>{line}</sub>\n"
 
 
 def build_section(section_id: str, title: str, content: str) -> str:

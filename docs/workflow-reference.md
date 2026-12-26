@@ -822,6 +822,8 @@ jobs:
 
 The workflows write their results into one comment on the pull request. The marker `<!-- ovos-pr-checks -->` identifies it. Each workflow replaces only its own section, between `<!-- section:<id> -->` markers.
 
+The marker `<!-- commit:<sha> -->` at the end of a section holds the full head commit. A script must read the last such marker of a section, because the text of a section can quote another one. A section has no commit marker when the workflow did not run on a `pull_request` event.
+
 | Workflow | Section id | Comment title |
 |---|---|---|
 | `build-tests.yml` | `build` | Build Tests |
