@@ -19,6 +19,8 @@ jobs:
     secrets: inherit
 ```
 
+Many workflows write a section in one shared PR comment. Each section names the head commit that it reports on and links to its workflow run. Compare that commit with the head of the pull request: after a push, a section keeps its old result until its workflow finishes again.
+
 | Task | Workflows |
 |---|---|
 | Release | [`publish-alpha.yml`](#publish-alphayml), [`publish-stable.yml`](#publish-stableyml), [`release-preview.yml`](#release-previewyml), [`notify-matrix.yml`](#notify-matrixyml) |

@@ -17,8 +17,13 @@ Usage:
         --title "📊 Coverage" \\
         --content-file /tmp/coverage-section.md
 
+Each section names the head commit it reports on, with a link to the workflow run,
+because the sections of one comment can come from different pushes.
+
 Environment:
-    GITHUB_TOKEN   Required. Personal access token or GITHUB_TOKEN from Actions.
+    GITHUB_TOKEN        Required. Personal access token or GITHUB_TOKEN from Actions.
+    GITHUB_EVENT_PATH   Set by Actions. The head commit is read from this file.
+    GITHUB_SERVER_URL, GITHUB_REPOSITORY, GITHUB_RUN_ID   Set by Actions, for the link.
 """
 import argparse
 import json
@@ -1109,6 +1114,23 @@ def deduplicate_comments(repo: str, pr_number: int, all_comments: list[dict]) ->
     return primary_id, merged_body
 
 
+def commit_line() -> str:
+    """The head commit of the pull request and the run, or "" outside a pull_request event.
+
+    GITHUB_SHA is the merge commit in a pull_request event, so the event file is read.
+    """
+    try:
+        with open(os.environ["GITHUB_EVENT_PATH"], encoding="utf-8") as f:
+            sha = json.load(f)["pull_request"]["head"]["sha"]
+    except (KeyError, TypeError, OSError, ValueError):
+        return ""
+    line = f"Commit `{sha[:10]}`"
+    run = [os.environ.get(k) for k in ("GITHUB_SERVER_URL", "GITHUB_REPOSITORY", "GITHUB_RUN_ID")]
+    if all(run):
+        line += f" · [workflow run]({run[0]}/{run[1]}/actions/runs/{run[2]})"
+    return f"<!-- commit:{sha} -->\n<sub>{line}</sub>\n"
+
+
 def build_section(section_id: str, title: str, content: str) -> str:
     # Choose a random flavor text from the appropriate pool
     pool = FLAVOR_TEXTS.get(section_id, FLAVOR_TEXTS["generic"])
@@ -1119,6 +1141,7 @@ def build_section(section_id: str, title: str, content: str) -> str:
         f"### {title}\n\n"
         f"{flavor}\n\n"
         f"{content.strip()}\n"
+        f"{commit_line()}"
         f"<!-- /section:{section_id} -->"
     )
 
