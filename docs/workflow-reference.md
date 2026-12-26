@@ -97,7 +97,7 @@ Bumps the version on the development branch after a merge, and then runs the opt
 | `update_changelog` | boolean | `false` | Generate the changelog and commit it |
 | `changelog_file` | string | `CHANGELOG.md` | Path of the changelog |
 | `changelog_max_issues` | number | `50` | Largest number of issues that the generator reads |
-| `changelog_base` | string | `""` | File with the entries of older releases, which the changelog keeps ([Changelog generator](maintenance.md#changelog-generator)) |
+| `changelog_base` | string | `""` | File with the entries of older releases, which the changelog keeps. The job fails when it is absent ([Changelog generator](maintenance.md#changelog-generator)) |
 | `publish_pypi` | boolean | `false` | Build with `uv build` and upload to PyPI |
 | `notify_matrix` | boolean | `false` | Send a Matrix message for a merged pull request |
 | `matrix_channel` | string | `!WjxEKjjINpyBRPFgxl:krbel.duckdns.org` | Matrix room ID |

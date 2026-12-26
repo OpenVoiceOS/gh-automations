@@ -1,6 +1,6 @@
 """The changelog job of publish-alpha.yml: generator 1.16.2 first, and the pinned newer one only when it fails.
 
-The run block of the second step is executed under bash with a stub in place of the gem."""
+The run blocks are executed under bash with a stub in place of the gem."""
 
 from __future__ import annotations
 
@@ -14,8 +14,8 @@ yaml = pytest.importorskip("yaml")
 
 WORKFLOW = Path(__file__).resolve().parent.parent / ".github/workflows/publish-alpha.yml"
 STEPS = yaml.safe_load(WORKFLOW.read_text())["jobs"]["update_changelog"]["steps"]
-FIRST, SECOND = (next(s for s in STEPS if s.get("name") == name)
-                 for name in ("Generate Changelog", "Generate Changelog with a newer generator"))
+BASE, FIRST, INSTALL, SECOND = (next(s for s in STEPS if s.get("name") == name) for name in (
+    "Check the changelog base", "Generate Changelog", "Install a newer generator", "Generate Changelog with a newer generator"))
 
 GEM = """#!/usr/bin/env bash
 echo "$@" > "$RUNNER_TEMP/installed"
@@ -31,19 +31,41 @@ def run(tmp_path: Path, **env: str) -> subprocess.CompletedProcess:
     (stubs / "gem").write_text(GEM)
     (stubs / "gem").chmod(0o755)
     values = {"REPOSITORY": "OpenVoiceOS/ovos-core", "OUTPUT": "action/package/CHANGELOG.md", "FUTURE_RELEASE": "1.2.3a4",
-              "MAX_ISSUES": "50", "BASE": "", "SINCE_TAG": "", "BRANCH": "dev", "GENERATOR_VERSION": SECOND["env"]["GENERATOR_VERSION"]}
-    return subprocess.run(["bash", "-e", "-c", SECOND["run"]], capture_output=True, text=True, cwd=tmp_path,
+              "MAX_ISSUES": "50", "BASE": "", "SINCE_TAG": "", "BRANCH": "dev", **INSTALL["env"]}
+    return subprocess.run(["bash", "-e", "-c", INSTALL["run"] + SECOND["run"]], capture_output=True, text=True, cwd=tmp_path,
                           env={**values, **env, "PATH": f"{stubs}:{os.environ['PATH']}", "RUNNER_TEMP": str(tmp_path)})
 
 
 def test_the_second_generator_runs_only_after_a_failure():
     assert FIRST["continue-on-error"] is True
-    assert SECOND["if"] == f"steps.{FIRST['id']}.outcome == 'failure'"
+    assert INSTALL["if"] == SECOND["if"] == f"steps.{FIRST['id']}.outcome == 'failure'"
 
 
 def test_the_job_fails_when_both_generators_fail(tmp_path):
-    assert "continue-on-error" not in SECOND
-    assert run(tmp_path, STUB_EXIT="1").returncode == 1
+    assert "continue-on-error" not in {*INSTALL, *SECOND}
+    result = run(tmp_path, STUB_EXIT="1")
+    assert result.returncode == 1 and "::notice" not in result.stdout
+
+
+def test_a_notice_names_the_work_of_the_second_generator(tmp_path):
+    assert "::notice title=Newer changelog generator::" in run(tmp_path).stdout
+
+
+def test_no_token_is_in_the_environment_of_the_installation():
+    assert list(INSTALL["env"]) == ["GENERATOR_VERSION"]
+    assert "gem install" not in SECOND["run"]
+
+
+@pytest.mark.parametrize("present, code", [(True, 0), (False, 1)])
+def test_an_absent_base_file_stops_the_job_before_the_generators(tmp_path, present, code):
+    assert STEPS.index(BASE) < STEPS.index(FIRST)
+    assert BASE["if"] == "inputs.changelog_base != ''"
+    assert BASE["env"] == {"BASE": "action/package/${{ inputs.changelog_base }}"}
+    if present:
+        (tmp_path / "HISTORY.md").write_text("# Changelog")
+    result = subprocess.run(["bash", "-e", "-c", BASE["run"]], capture_output=True, text=True, cwd=tmp_path,
+                            env={"PATH": os.environ["PATH"], "BASE": "HISTORY.md"})
+    assert result.returncode == code and ("::error" in result.stdout) is not present
 
 
 def test_the_newer_generator_is_pinned(tmp_path):

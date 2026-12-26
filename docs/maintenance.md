@@ -71,11 +71,13 @@ A caller with a job after `publish_alpha` must test `needs.publish_alpha.outputs
 
 The job `update_changelog` runs [github_changelog_generator](https://github.com/github-changelog-generator/github-changelog-generator) 1.16.2 from an action. That version fails on a repository with a long history. It computes over the commits of all tags without a request, and GitHub closes a connection that is idle for about 30 seconds. The next request then gives an empty answer. The log shows `undefined method 'map' for nil:NilClass` in `octo_fetcher.rb`.
 
-When it fails, the next step installs the gem at the exact version in `GENERATOR_VERSION` from RubyGems, in a temporary folder of the runner, and runs it with the same options. The job fails when both fail. A repository where 1.16.2 passes does not run the gem.
+When it fails, the next step installs the gem at the exact version in `GENERATOR_VERSION` from RubyGems, in a temporary folder of the runner, and the step after it runs the gem with the same options and gives a notice. The versions of its dependencies are not fixed. No token is in the environment during the installation. The job fails when both fail. A repository where 1.16.2 passes does not run the gem.
 
 The output `changelog` of the workflow is empty when the gem did the work. The changelog file is correct in both cases.
 
-The generator writes the complete file again on each run, but it reads only the newest pull requests (`changelog_max_issues`). An older entry then keeps its heading and loses its lines. To keep them, commit a copy of the changelog as `HISTORY.md` and set `changelog_base: HISTORY.md`. The generator writes only the versions after the first one of that file, and puts the text of the file below them.
+The generator writes the complete file again on each run, but it reads only the newest pull requests (`changelog_max_issues`). An older entry then keeps its heading and loses its lines. To keep them, commit a copy of the changelog as `HISTORY.md` and set `changelog_base: HISTORY.md`. The generator writes only the versions after the first one of that file, and puts the text of the file below them. The job fails when the file is absent.
+
+A run of the gem with a base file on TigreGotico/chronologia kept each pull request line of the file and wrote no heading twice. No run of 1.16.2 with a base file exists.
 
 ## Known limits
 

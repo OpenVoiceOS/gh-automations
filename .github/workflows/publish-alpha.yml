@@ -292,6 +292,16 @@ jobs:
           ref: ${{ needs.bump_version.outputs.sha }}
           path: action/package/
           persist-credentials: true
+      # Both generators ignore a base file that is absent, and the old entries would go.
+      - name: Check the changelog base
+        if: inputs.changelog_base != ''
+        env:
+          BASE: action/package/${{ inputs.changelog_base }}
+        run: |
+          if [ ! -f "$BASE" ]; then
+            echo "::error title=No changelog base::$BASE is absent, so the entries of the older releases would be lost"
+            exit 1
+          fi
       - name: Check Latest Release
         id: latest_release
         uses: pozetroninc/github-action-get-latest-release@v0.8.0
@@ -316,6 +326,14 @@ jobs:
           # Named so the generator does not look up the default branch, which
           # fails in generator 1.16.2 when the repository lookup returns nothing.
           releaseBranch: ${{ inputs.branch }}
+      # A step of its own: no token is in the environment while the gems install.
+      - name: Install a newer generator
+        if: steps.changelog.outcome == 'failure'
+        env:
+          GENERATOR_VERSION: "1.23.0"
+        run: |
+          export GEM_HOME="$RUNNER_TEMP/changelog-gems"
+          gem install --no-document github_changelog_generator --version "$GENERATOR_VERSION"
       - name: Generate Changelog with a newer generator
         if: steps.changelog.outcome == 'failure'
         env:
@@ -327,15 +345,14 @@ jobs:
           BASE: ${{ inputs.changelog_base && format('action/package/{0}', inputs.changelog_base) || '' }}
           SINCE_TAG: ${{ !inputs.changelog_base && steps.latest_release.outputs.release || '' }}
           BRANCH: ${{ inputs.branch }}
-          GENERATOR_VERSION: "1.23.0"
         run: |
           export GEM_HOME="$RUNNER_TEMP/changelog-gems"
-          gem install --no-document github_changelog_generator --version "$GENERATOR_VERSION"
           args=(--user "${REPOSITORY%%/*}" --project "${REPOSITORY#*/}" --output "$OUTPUT"
                 --future-release "$FUTURE_RELEASE" --max-issues "$MAX_ISSUES" --release-branch "$BRANCH")
           if [ -n "$BASE" ]; then args+=(--base "$BASE"); fi
           if [ -n "$SINCE_TAG" ]; then args+=(--since-tag "$SINCE_TAG"); fi
           "$GEM_HOME/bin/github_changelog_generator" "${args[@]}"
+          echo "::notice title=Newer changelog generator::version 1.16.2 failed, and the newer version wrote $OUTPUT"
       - name: Push Changelog
         id: push_changelog
         working-directory: action/package
