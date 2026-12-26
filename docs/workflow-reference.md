@@ -19,6 +19,8 @@ jobs:
     secrets: inherit
 ```
 
+Many workflows write a section in one shared PR comment. Each section names the head commit that it reports on and links to its workflow run. Compare that commit with the head of the pull request: after a push, a section keeps its old result until its workflow finishes again.
+
 | Task | Workflows |
 |---|---|
 | Release | [`publish-alpha.yml`](#publish-alphayml), [`publish-stable.yml`](#publish-stableyml), [`release-preview.yml`](#release-previewyml), [`notify-matrix.yml`](#notify-matrixyml) |
@@ -819,6 +821,8 @@ jobs:
 ## Shared PR comment
 
 The workflows write their results into one comment on the pull request. The marker `<!-- ovos-pr-checks -->` identifies it. Each workflow replaces only its own section, between `<!-- section:<id> -->` markers.
+
+The marker `<!-- commit:<sha> -->` at the end of a section holds the full head commit. A script must read the last such marker of a section, because the text of a section can quote another one. A section has no commit marker when the workflow did not run on a `pull_request` event.
 
 | Workflow | Section id | Comment title |
 |---|---|---|

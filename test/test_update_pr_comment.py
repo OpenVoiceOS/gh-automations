@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import email.message
 import json
+import re
 import sys
 import urllib.error
 from io import BytesIO
@@ -566,3 +567,62 @@ class TestMain:
         calls = self._run(monkeypatch, tmp_path, [], [{"id": 601, "body": "created"}])
         post_call = next((m, p, d) for m, p, d in calls if m == "POST")
         assert "📊 Coverage" in post_call[2]["body"]
+
+
+# ---------------------------------------------------------------------------
+# The commit of a section
+# ---------------------------------------------------------------------------
+
+HEAD = "0123456789abcdef0123456789abcdef01234567"
+MERGE = "f" * 40
+
+
+@pytest.fixture
+def pr_event(tmp_path, monkeypatch):
+    event = tmp_path / "event.json"
+    event.write_text(json.dumps({"pull_request": {"head": {"sha": HEAD}}}))
+    monkeypatch.setenv("GITHUB_EVENT_PATH", str(event))
+    monkeypatch.setenv("GITHUB_SHA", MERGE)
+    monkeypatch.setenv("GITHUB_SERVER_URL", "https://github.com")
+    monkeypatch.setenv("GITHUB_REPOSITORY", "foo/bar")
+    monkeypatch.setenv("GITHUB_RUN_ID", "42")
+
+
+class TestSectionCommit:
+    def test_names_the_head_commit_and_the_run(self, pr_event):
+        section = build_section("lint", "Lint", "ok")
+        assert f"<!-- commit:{HEAD} -->" in section
+        assert "Commit `0123456789`" in section
+        assert "(https://github.com/foo/bar/actions/runs/42)" in section
+        assert MERGE not in section
+        assert section.endswith("<!-- /section:lint -->")
+
+    @pytest.mark.parametrize("content", ["", "{}", '{"pull_request": null}', "[]"])
+    def test_no_commit_line_without_a_pull_request(self, tmp_path, monkeypatch, content):
+        event = tmp_path / "event.json"
+        event.write_text(content)
+        monkeypatch.setenv("GITHUB_EVENT_PATH", str(event))
+        assert "commit:" not in build_section("lint", "Lint", "ok")
+
+    def test_no_commit_line_without_an_event_file(self, monkeypatch):
+        monkeypatch.delenv("GITHUB_EVENT_PATH", raising=False)
+        assert "commit:" not in build_section("lint", "Lint", "ok")
+
+    def test_a_new_push_replaces_the_commit_of_its_own_section_only(self, pr_event):
+        old = "a" * 40
+        body = (f"<!-- section:lint -->\n### Lint\n\nok\n<!-- commit:{old} -->\n<!-- /section:lint -->\n\n"
+                f"<!-- section:build -->\n### Build\n\nok\n<!-- commit:{old} -->\n<!-- /section:build -->")
+        updated = insert_or_replace_section(body, "lint", "Lint", "ok")
+        assert re.findall(r"<!-- commit:(\w+) -->", updated) == [HEAD, old]
+
+    def test_merge_keeps_sections_with_and_without_a_commit(self, pr_event):
+        with_commit = f"## Hi\n{build_section('lint', 'Lint', 'ok')}\n---\n_Bye_"
+        without = "## Hi\n<!-- section:old -->\n### Old\n\nok\n<!-- /section:old -->\n---\n_Bye_"
+        merged = merge_sections([without, with_commit])
+        assert merged.count(f"<!-- commit:{HEAD} -->") == 1
+        assert "<!-- section:old -->" in merged
+
+    def test_a_blank_line_ends_an_html_block_before_the_commit(self, pr_event):
+        # GitHub shows Markdown as raw text until the blank line after </details>.
+        section = build_section("mypy", "Types", "<details>\n\nerrors\n\n</details>\n")
+        assert f"</details>\n\n<!-- commit:{HEAD} -->\n" in section
