@@ -97,6 +97,7 @@ Bumps the version on the development branch after a merge, and then runs the opt
 | `update_changelog` | boolean | `false` | Generate the changelog and commit it |
 | `changelog_file` | string | `CHANGELOG.md` | Path of the changelog |
 | `changelog_max_issues` | number | `50` | Largest number of issues that the generator reads |
+| `changelog_base` | string | `""` | File with the entries of older releases, which the changelog keeps. The job fails when it is absent ([Changelog generator](maintenance.md#changelog-generator)) |
 | `publish_pypi` | boolean | `false` | Build with `uv build` and upload to PyPI |
 | `notify_matrix` | boolean | `false` | Send a Matrix message for a merged pull request |
 | `matrix_channel` | string | `!WjxEKjjINpyBRPFgxl:krbel.duckdns.org` | Matrix room ID |
@@ -117,7 +118,7 @@ Secrets: `PYPI_TOKEN` for `publish_pypi`, `MATRIX_TOKEN` for `notify_matrix`. Ou
 | `publish_pypi` | `publish_pypi` | Uploads the package |
 | `notify` | `notify_matrix` and a merged pull request | Sends the message. With no `MATRIX_TOKEN`, it gives a warning |
 
-All jobs after `bump_version` need it to succeed. A repository with no `base_branch` gets a notice and no release pull request. The changelog job can fail on a large repository ([issue 200](https://github.com/OpenVoiceOS/gh-automations/issues/200)). The CI of a release pull request waits for a manual approval ([issue 188](https://github.com/OpenVoiceOS/gh-automations/issues/188)).
+All jobs after `bump_version` need it to succeed. A repository with no `base_branch` gets a notice and no release pull request. For the changelog, see [Changelog generator](maintenance.md#changelog-generator). The CI of a release pull request waits for a manual approval ([issue 188](https://github.com/OpenVoiceOS/gh-automations/issues/188)).
 
 ## `publish-stable.yml`
 
